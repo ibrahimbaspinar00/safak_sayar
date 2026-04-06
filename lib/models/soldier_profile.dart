@@ -1,4 +1,4 @@
-﻿class SoldierProfile {
+class SoldierProfile {
   const SoldierProfile({
     required this.fullName,
     required this.hometown,

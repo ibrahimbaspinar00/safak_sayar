@@ -1,11 +1,8 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 
 import '../theme/app_theme_tokens.dart';
 
-enum PremiumCardStyle {
-  base,
-  elevated,
-}
+enum PremiumCardStyle { base, elevated }
 
 class PremiumCard extends StatelessWidget {
   const PremiumCard({
@@ -26,6 +23,7 @@ class PremiumCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final gradient =
         backgroundGradient ??
@@ -33,7 +31,20 @@ class PremiumCard extends StatelessWidget {
             ? tokens.elevatedCardBackground
             : tokens.cardBackground);
 
-    final radius = BorderRadius.circular(tokens.cardRadius);
+    final radiusValue = style == PremiumCardStyle.elevated
+        ? tokens.cardRadius
+        : (tokens.cardRadius - 2).clamp(12.0, tokens.cardRadius).toDouble();
+    final radius = BorderRadius.circular(radiusValue);
+
+    final shadowAlpha = isDark
+        ? (style == PremiumCardStyle.elevated ? 0.58 : 0.42)
+        : (style == PremiumCardStyle.elevated ? 0.24 : 0.16);
+    final shadowBlur = style == PremiumCardStyle.elevated
+        ? tokens.cardShadowBlur
+        : tokens.cardShadowBlur * 0.72;
+    final shadowOffset = style == PremiumCardStyle.elevated
+        ? tokens.cardShadowOffset
+        : Offset(tokens.cardShadowOffset.dx, tokens.cardShadowOffset.dy * 0.58);
 
     final card = Ink(
       decoration: BoxDecoration(
@@ -45,9 +56,14 @@ class PremiumCard extends StatelessWidget {
         ),
         boxShadow: [
           BoxShadow(
-            color: tokens.cardShadow.withValues(alpha: 0.35),
-            blurRadius: tokens.cardShadowBlur,
-            offset: tokens.cardShadowOffset,
+            color: tokens.cardShadow.withValues(alpha: shadowAlpha),
+            blurRadius: shadowBlur,
+            offset: shadowOffset,
+          ),
+          BoxShadow(
+            color: Colors.white.withValues(alpha: isDark ? 0.02 : 0.5),
+            blurRadius: isDark ? 0 : 14,
+            offset: const Offset(0, -1),
           ),
         ],
       ),
@@ -60,11 +76,7 @@ class PremiumCard extends StatelessWidget {
 
     return Material(
       color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: radius,
-        child: card,
-      ),
+      child: InkWell(onTap: onTap, borderRadius: radius, child: card),
     );
   }
 }

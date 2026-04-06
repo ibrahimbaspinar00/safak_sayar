@@ -29,23 +29,28 @@ class PageHeader extends StatelessWidget {
             children: [
               Text(
                 title,
-                style: textTheme.titleLarge?.copyWith(
+                style: textTheme.headlineSmall?.copyWith(
                   color: tokens.headerTitle,
-                  letterSpacing: isDark ? 0.3 : -0.2,
+                  fontSize: isDark ? 29 : 30,
+                  letterSpacing: isDark ? 0.2 : -0.25,
                   fontWeight: FontWeight.w800,
                 ),
               ),
               const SizedBox(height: 4),
               Text(
                 subtitle,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 style: textTheme.bodyMedium?.copyWith(
                   color: tokens.headerSubtitle,
-                  letterSpacing: isDark ? 0.2 : 0,
+                  letterSpacing: isDark ? 0.16 : 0.02,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ],
           ),
         ),
+        if (trailing != null) const SizedBox(width: 10),
         ...?(trailing == null ? null : <Widget>[trailing!]),
       ],
     );

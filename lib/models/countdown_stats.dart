@@ -1,4 +1,4 @@
-﻿class CountdownStats {
+class CountdownStats {
   const CountdownStats({
     required this.remainingDays,
     required this.elapsedDays,

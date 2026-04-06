@@ -1,5 +1,7 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
+import '../config/app_strings.dart';
 import '../models/note_item.dart';
 import '../services/app_state_service.dart';
 import '../theme/app_theme_tokens.dart';
@@ -8,10 +10,7 @@ import '../widgets/page_header.dart';
 import '../widgets/premium_card.dart';
 
 class NotesView extends StatefulWidget {
-  const NotesView({
-    super.key,
-    required this.appState,
-  });
+  const NotesView({super.key, required this.appState});
 
   final AppStateService appState;
 
@@ -31,13 +30,20 @@ class _NotesViewState extends State<NotesView> {
   Future<void> _addNote() async {
     final content = _noteController.text.trim();
     if (content.isEmpty) {
-      _showSnackBar('Bos not ekleyemezsin.');
+      _showSnackBar(NotesStrings.emptyNoteError);
       return;
     }
 
-    await widget.appState.addNote(content);
+    final saved = await widget.appState.addNote(content);
 
     if (!mounted) {
+      return;
+    }
+
+    if (!saved) {
+      _showSnackBar(
+        widget.appState.errorMessage ?? NotesStrings.saveErrorFallback,
+      );
       return;
     }
 
@@ -50,16 +56,16 @@ class _NotesViewState extends State<NotesView> {
       context: context,
       builder: (context) {
         return AlertDialog(
-          title: const Text('Not silinsin mi?'),
-          content: const Text('Bu not kalici olarak silinecek.'),
+          title: const Text(NotesStrings.deleteConfirmTitle),
+          content: const Text(NotesStrings.deleteConfirmBody),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Vazgec'),
+              child: const Text(CommonStrings.cancel),
             ),
             FilledButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Sil'),
+              child: const Text(CommonStrings.delete),
             ),
           ],
         );
@@ -67,7 +73,15 @@ class _NotesViewState extends State<NotesView> {
     );
 
     if (shouldDelete == true) {
-      await widget.appState.deleteNote(note.id);
+      final deleted = await widget.appState.deleteNote(note.id);
+      if (!mounted) {
+        return;
+      }
+      if (!deleted) {
+        _showSnackBar(
+          widget.appState.errorMessage ?? NotesStrings.deleteErrorFallback,
+        );
+      }
     }
   }
 
@@ -80,45 +94,88 @@ class _NotesViewState extends State<NotesView> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final textTheme = Theme.of(context).textTheme;
     final notes = widget.appState.notes;
+    final latestNote = notes.isNotEmpty ? notes.first : null;
+    final latestDate = latestNote == null
+        ? '-'
+        : DateFormat('dd.MM.yyyy').format(latestNote.createdAt);
 
     return Container(
       decoration: BoxDecoration(gradient: tokens.pageBackground),
       child: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 26),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 30),
           child: Column(
             children: [
               const PageHeader(
-                title: 'Notlar',
-                subtitle: 'Askerlik surecindeki anlarini ve planlarini kaydet.',
+                title: NavigationStrings.notes,
+                subtitle: NotesStrings.pageSubtitle,
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 20),
               PremiumCard(
                 style: PremiumCardStyle.elevated,
-                child: Row(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _noteController,
-                        minLines: 1,
-                        maxLines: 4,
-                        decoration: const InputDecoration(
-                          hintText: 'Yeni not ekle...',
-                          border: InputBorder.none,
+                    Text(
+                      NotesStrings.quickAddTitle,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _noteController,
+                      minLines: 2,
+                      maxLines: 5,
+                      maxLength: AppStateService.maxNoteLength,
+                      decoration: const InputDecoration(
+                        hintText: NotesStrings.hint,
+                        border: InputBorder.none,
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 8,
                         ),
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    FilledButton.icon(
-                      onPressed: _addNote,
-                      icon: const Icon(Icons.add_rounded),
-                      label: const Text('Ekle'),
+                    const SizedBox(height: 12),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: FilledButton.icon(
+                        onPressed: _addNote,
+                        icon: const Icon(Icons.add_rounded),
+                        label: const Text(NotesStrings.addButton),
+                      ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
+              PremiumCard(
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _NotesMetricTile(
+                        label: NotesStrings.totalNotes,
+                        value: notes.length.toString(),
+                        icon: Icons.library_books_rounded,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _NotesMetricTile(
+                        label: NotesStrings.latestRecord,
+                        value: latestDate,
+                        icon: Icons.schedule_rounded,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
               Expanded(
                 child: notes.isEmpty
                     ? PremiumCard(
@@ -133,14 +190,14 @@ class _NotesViewState extends State<NotesView> {
                             ),
                             const SizedBox(height: 10),
                             Text(
-                              'Henuz not yok.',
-                              style: Theme.of(context).textTheme.titleMedium,
+                              NotesStrings.emptyTitle,
+                              style: textTheme.titleMedium,
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              'Ilk notunu ekleyerek bu sayfayi aktif hale getirebilirsin.',
+                              NotesStrings.emptyBody,
                               textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.bodyMedium,
+                              style: textTheme.bodyMedium,
                             ),
                           ],
                         ),
@@ -161,6 +218,60 @@ class _NotesViewState extends State<NotesView> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _NotesMetricTile extends StatelessWidget {
+  const _NotesMetricTile({
+    required this.label,
+    required this.value,
+    required this.icon,
+  });
+
+  final String label;
+  final String value;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      decoration: BoxDecoration(
+        color: tokens.listRowBackground,
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: tokens.cardBorder),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: tokens.iconSecondary, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: tokens.mutedText,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  value,
+                  style: textTheme.bodyLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

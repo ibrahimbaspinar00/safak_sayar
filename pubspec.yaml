@@ -1,4 +1,4 @@
-﻿name: safak_sayar
+name: safak_sayar
 description: "SafakSayar - askerlik sureci icin profesyonel safak takip uygulamasi."
 publish_to: 'none'
 version: 1.0.0+1
@@ -12,6 +12,11 @@ dependencies:
   cupertino_icons: ^1.0.8
   shared_preferences: ^2.5.3
   intl: ^0.20.2
+  package_info_plus: ^8.0.2
+  firebase_core: ^3.15.2
+  firebase_analytics: ^11.4.5
+  cloud_firestore: ^5.6.12
+  firebase_auth: ^5.7.0
 
 dev_dependencies:
   flutter_test:

@@ -1,16 +1,13 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../config/app_strings.dart';
 import '../models/note_item.dart';
 import '../theme/app_theme_tokens.dart';
 import 'premium_card.dart';
 
 class NoteCard extends StatelessWidget {
-  const NoteCard({
-    super.key,
-    required this.note,
-    required this.onDelete,
-  });
+  const NoteCard({super.key, required this.note, required this.onDelete});
 
   final NoteItem note;
   final VoidCallback onDelete;
@@ -23,7 +20,7 @@ class NoteCard extends StatelessWidget {
 
     return PremiumCard(
       style: PremiumCardStyle.elevated,
-      padding: const EdgeInsets.fromLTRB(16, 14, 10, 14),
+      padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -33,16 +30,30 @@ class NoteCard extends StatelessWidget {
               children: [
                 Text(note.content, style: textTheme.bodyLarge),
                 const SizedBox(height: 10),
-                Text(
-                  formattedDate,
-                  style: textTheme.bodySmall?.copyWith(color: tokens.mutedText),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.badgeBackground,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: tokens.cardBorder),
+                  ),
+                  child: Text(
+                    formattedDate,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: tokens.mutedText,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
               ],
             ),
           ),
           IconButton(
             onPressed: onDelete,
-            tooltip: 'Notu sil',
+            tooltip: NotesStrings.deleteTooltip,
             icon: const Icon(Icons.delete_outline_rounded),
           ),
         ],

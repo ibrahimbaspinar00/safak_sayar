@@ -1,13 +1,11 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 
+import '../config/app_strings.dart';
 import '../theme/app_theme_tokens.dart';
 import 'premium_card.dart';
 
 class ProfileEmptyState extends StatelessWidget {
-  const ProfileEmptyState({
-    super.key,
-    required this.onGoToProfile,
-  });
+  const ProfileEmptyState({super.key, required this.onGoToProfile});
 
   final VoidCallback onGoToProfile;
 
@@ -18,7 +16,7 @@ class ProfileEmptyState extends StatelessWidget {
 
     return PremiumCard(
       style: PremiumCardStyle.elevated,
-      padding: const EdgeInsets.all(22),
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -37,17 +35,14 @@ class ProfileEmptyState extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          Text('Hos geldin', style: textTheme.titleLarge),
+          Text(EmptyStateStrings.welcomeTitle, style: textTheme.titleLarge),
           const SizedBox(height: 8),
-          Text(
-            'Safak hesabini baslatmak icin once bilgilerini gir. Sonrasinda tum sureci profesyonel bir panelden takip edebilirsin.',
-            style: textTheme.bodyMedium,
-          ),
-          const SizedBox(height: 18),
+          Text(EmptyStateStrings.welcomeBody, style: textTheme.bodyMedium),
+          const SizedBox(height: 20),
           FilledButton.icon(
             onPressed: onGoToProfile,
             icon: const Icon(Icons.edit_note_rounded),
-            label: const Text('Bilgilerimi Gir'),
+            label: const Text(EmptyStateStrings.enterProfile),
           ),
         ],
       ),

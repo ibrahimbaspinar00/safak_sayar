@@ -1,4 +1,4 @@
-﻿import '../models/countdown_stats.dart';
+import '../models/countdown_stats.dart';
 
 class CountdownCalculator {
   static CountdownStats calculate({
@@ -10,13 +10,16 @@ class CountdownCalculator {
     final normalizedDelivery = _stripTime(deliveryDate);
     final normalizedDischarge = _stripTime(dischargeDate);
 
-    var totalDays = normalizedDischarge.difference(normalizedDelivery).inDays + 1;
+    var totalDays =
+        normalizedDischarge.difference(normalizedDelivery).inDays + 1;
     if (totalDays < 1) {
       totalDays = 1;
     }
 
     if (normalizedToday.isBefore(normalizedDelivery)) {
-      final daysUntilDelivery = normalizedDelivery.difference(normalizedToday).inDays;
+      final daysUntilDelivery = normalizedDelivery
+          .difference(normalizedToday)
+          .inDays;
       return CountdownStats(
         remainingDays: totalDays,
         elapsedDays: 0,
@@ -31,7 +34,9 @@ class CountdownCalculator {
     }
 
     if (normalizedToday.isAfter(normalizedDischarge)) {
-      final daysSinceDischarge = normalizedToday.difference(normalizedDischarge).inDays;
+      final daysSinceDischarge = normalizedToday
+          .difference(normalizedDischarge)
+          .inDays;
       return CountdownStats(
         remainingDays: 0,
         elapsedDays: totalDays,
@@ -45,8 +50,11 @@ class CountdownCalculator {
       );
     }
 
-    final elapsedDays = normalizedToday.difference(normalizedDelivery).inDays + 1;
-    final remainingDays = normalizedDischarge.difference(normalizedToday).inDays;
+    final elapsedDays =
+        normalizedToday.difference(normalizedDelivery).inDays + 1;
+    final remainingDays = normalizedDischarge
+        .difference(normalizedToday)
+        .inDays;
     final progress = (elapsedDays / totalDays).clamp(0, 1).toDouble();
 
     return CountdownStats(

@@ -1,4 +1,4 @@
-﻿class NoteItem {
+class NoteItem {
   const NoteItem({
     required this.id,
     required this.content,

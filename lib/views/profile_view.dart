@@ -1,17 +1,16 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../config/app_strings.dart';
 import '../models/soldier_profile.dart';
 import '../services/app_state_service.dart';
 import '../theme/app_theme_tokens.dart';
+import '../utils/countdown_calculator.dart';
 import '../widgets/page_header.dart';
 import '../widgets/premium_card.dart';
 
 class ProfileView extends StatefulWidget {
-  const ProfileView({
-    super.key,
-    required this.appState,
-  });
+  const ProfileView({super.key, required this.appState});
 
   final AppStateService appState;
 
@@ -26,6 +25,7 @@ class _ProfileViewState extends State<ProfileView> {
   late final TextEditingController _dutyCityController;
   late final TextEditingController _unitNameController;
   late final TextEditingController _shortNoteController;
+  String? _lastSyncedProfileSignature;
 
   DateTime? _deliveryDate;
   DateTime? _dischargeDate;
@@ -34,20 +34,28 @@ class _ProfileViewState extends State<ProfileView> {
   @override
   void initState() {
     super.initState();
-    final profile = widget.appState.profile;
+    _fullNameController = TextEditingController();
+    _hometownController = TextEditingController();
+    _dutyCityController = TextEditingController();
+    _unitNameController = TextEditingController();
+    _shortNoteController = TextEditingController();
+    widget.appState.addListener(_handleAppStateChanged);
+    _syncWithExternalProfile(force: true);
+  }
 
-    _fullNameController = TextEditingController(text: profile?.fullName ?? '');
-    _hometownController = TextEditingController(text: profile?.hometown ?? '');
-    _dutyCityController = TextEditingController(text: profile?.dutyCity ?? '');
-    _unitNameController = TextEditingController(text: profile?.unitName ?? '');
-    _shortNoteController = TextEditingController(text: profile?.shortNote ?? '');
-
-    _deliveryDate = profile?.deliveryDate;
-    _dischargeDate = profile?.dischargeDate;
+  @override
+  void didUpdateWidget(covariant ProfileView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.appState, widget.appState)) {
+      oldWidget.appState.removeListener(_handleAppStateChanged);
+      widget.appState.addListener(_handleAppStateChanged);
+    }
+    _syncWithExternalProfile();
   }
 
   @override
   void dispose() {
+    widget.appState.removeListener(_handleAppStateChanged);
     _fullNameController.dispose();
     _hometownController.dispose();
     _dutyCityController.dispose();
@@ -58,9 +66,55 @@ class _ProfileViewState extends State<ProfileView> {
 
   String? _requiredValidator(String? value) {
     if (value == null || value.trim().isEmpty) {
-      return 'Bu alan bos birakilamaz.';
+      return ProfileStrings.requiredField;
     }
     return null;
+  }
+
+  void _handleAppStateChanged() {
+    if (!mounted) {
+      return;
+    }
+    _syncWithExternalProfile();
+  }
+
+  void _syncWithExternalProfile({bool force = false}) {
+    final currentProfile = widget.appState.profile;
+    final currentSignature = _profileSignature(currentProfile);
+    if (!force && currentSignature == _lastSyncedProfileSignature) {
+      return;
+    }
+
+    setState(() {
+      _applyProfileToForm(currentProfile);
+    });
+  }
+
+  void _applyProfileToForm(SoldierProfile? profile) {
+    _fullNameController.text = profile?.fullName ?? '';
+    _hometownController.text = profile?.hometown ?? '';
+    _dutyCityController.text = profile?.dutyCity ?? '';
+    _unitNameController.text = profile?.unitName ?? '';
+    _shortNoteController.text = profile?.shortNote ?? '';
+    _deliveryDate = profile?.deliveryDate;
+    _dischargeDate = profile?.dischargeDate;
+    _lastSyncedProfileSignature = _profileSignature(profile);
+  }
+
+  String? _profileSignature(SoldierProfile? profile) {
+    if (profile == null) {
+      return null;
+    }
+
+    return [
+      profile.fullName,
+      profile.hometown,
+      profile.dutyCity,
+      profile.unitName,
+      profile.shortNote,
+      profile.deliveryDate.toIso8601String(),
+      profile.dischargeDate.toIso8601String(),
+    ].join('|');
   }
 
   Future<void> _pickDate({required bool isDelivery}) async {
@@ -77,9 +131,11 @@ class _ProfileViewState extends State<ProfileView> {
       initialDate: initialDate,
       firstDate: firstDate,
       lastDate: lastDate,
-      helpText: isDelivery ? 'Teslim Tarihi Sec' : 'Terhis Tarihi Sec',
-      cancelText: 'Iptal',
-      confirmText: 'Sec',
+      helpText: isDelivery
+          ? ProfileStrings.pickDeliveryDateHelp
+          : ProfileStrings.pickDischargeDateHelp,
+      cancelText: ProfileStrings.dateCancel,
+      confirmText: ProfileStrings.dateConfirm,
     );
 
     if (picked == null) {
@@ -105,12 +161,12 @@ class _ProfileViewState extends State<ProfileView> {
     }
 
     if (_deliveryDate == null || _dischargeDate == null) {
-      _showSnackBar('Lutfen teslim ve terhis tarihlerini secin.');
+      _showSnackBar(ProfileStrings.missingDates);
       return;
     }
 
     if (_dischargeDate!.isBefore(_deliveryDate!)) {
-      _showSnackBar('Terhis tarihi, teslim tarihinden once olamaz.');
+      _showSnackBar(ProfileStrings.invalidDateRange);
       return;
     }
 
@@ -126,14 +182,21 @@ class _ProfileViewState extends State<ProfileView> {
       shortNote: _shortNoteController.text.trim(),
     );
 
-    await widget.appState.saveProfile(profile);
+    final saved = await widget.appState.saveProfile(profile);
 
     if (!mounted) {
       return;
     }
 
     setState(() => _isSaving = false);
-    _showSnackBar('Bilgileriniz basariyla kaydedildi.');
+    if (!saved) {
+      _showSnackBar(
+        widget.appState.errorMessage ?? ProfileStrings.saveErrorFallback,
+      );
+      return;
+    }
+
+    _showSnackBar(ProfileStrings.saveSuccess);
   }
 
   void _showSnackBar(String message) {
@@ -146,6 +209,13 @@ class _ProfileViewState extends State<ProfileView> {
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final dateFormat = DateFormat('dd.MM.yyyy');
+    final countdown = (_deliveryDate != null && _dischargeDate != null)
+        ? CountdownCalculator.calculate(
+            today: DateTime.now(),
+            deliveryDate: _deliveryDate!,
+            dischargeDate: _dischargeDate!,
+          )
+        : null;
 
     return Container(
       decoration: BoxDecoration(gradient: tokens.pageBackground),
@@ -154,23 +224,71 @@ class _ProfileViewState extends State<ProfileView> {
           key: _formKey,
           child: ListView(
             physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 26),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 30),
             children: [
               const PageHeader(
-                title: 'Bilgilerim',
-                subtitle: 'Kisisel ve askerlik bilgilerini guncelle.',
+                title: NavigationStrings.profile,
+                subtitle: ProfileStrings.pageSubtitle,
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 20),
+              if (countdown != null) ...[
+                PremiumCard(
+                  style: PremiumCardStyle.elevated,
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const _FormSectionTitle(
+                        title: ProfileStrings.calendarSummaryTitle,
+                        subtitle: ProfileStrings.calendarSummarySubtitle,
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _InfoValueTile(
+                              label: HomeStrings.remainingDays,
+                              value: countdown.remainingDays.toString(),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _InfoValueTile(
+                              label: HomeStrings.elapsedDays,
+                              value: countdown.elapsedDays.toString(),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _InfoValueTile(
+                              label: HomeStrings.totalDays,
+                              value: countdown.totalDays.toString(),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
               PremiumCard(
                 style: PremiumCardStyle.elevated,
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    const _FormSectionTitle(
+                      title: ProfileStrings.personalInfoTitle,
+                      subtitle: ProfileStrings.personalInfoSubtitle,
+                    ),
+                    const SizedBox(height: 12),
                     TextFormField(
                       controller: _fullNameController,
                       textInputAction: TextInputAction.next,
                       validator: _requiredValidator,
                       decoration: const InputDecoration(
-                        labelText: 'Ad Soyad',
+                        labelText: ProfileStrings.fullName,
                         prefixIcon: Icon(Icons.person_rounded),
                       ),
                     ),
@@ -180,7 +298,7 @@ class _ProfileViewState extends State<ProfileView> {
                       textInputAction: TextInputAction.next,
                       validator: _requiredValidator,
                       decoration: const InputDecoration(
-                        labelText: 'Memleket',
+                        labelText: ProfileStrings.hometown,
                         prefixIcon: Icon(Icons.home_rounded),
                       ),
                     ),
@@ -190,7 +308,7 @@ class _ProfileViewState extends State<ProfileView> {
                       textInputAction: TextInputAction.next,
                       validator: _requiredValidator,
                       decoration: const InputDecoration(
-                        labelText: 'Askerlik Yapilan Sehir',
+                        labelText: ProfileStrings.dutyCity,
                         prefixIcon: Icon(Icons.location_city_rounded),
                       ),
                     ),
@@ -200,23 +318,55 @@ class _ProfileViewState extends State<ProfileView> {
                       textInputAction: TextInputAction.next,
                       validator: _requiredValidator,
                       decoration: const InputDecoration(
-                        labelText: 'Birlik Adi',
+                        labelText: ProfileStrings.unitName,
                         prefixIcon: Icon(Icons.apartment_rounded),
                       ),
                     ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              PremiumCard(
+                style: PremiumCardStyle.elevated,
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const _FormSectionTitle(
+                      title: ProfileStrings.militaryScheduleTitle,
+                      subtitle: ProfileStrings.militaryScheduleSubtitle,
+                    ),
                     const SizedBox(height: 12),
                     _DateInputField(
-                      label: 'Teslim Tarihi',
-                      value: _deliveryDate == null ? null : dateFormat.format(_deliveryDate!),
+                      label: ProfileStrings.deliveryDate,
+                      value: _deliveryDate == null
+                          ? null
+                          : dateFormat.format(_deliveryDate!),
                       onTap: () => _pickDate(isDelivery: true),
                       icon: Icons.event_available_rounded,
                     ),
                     const SizedBox(height: 12),
                     _DateInputField(
-                      label: 'Terhis Tarihi',
-                      value: _dischargeDate == null ? null : dateFormat.format(_dischargeDate!),
+                      label: ProfileStrings.dischargeDate,
+                      value: _dischargeDate == null
+                          ? null
+                          : dateFormat.format(_dischargeDate!),
                       onTap: () => _pickDate(isDelivery: false),
                       icon: Icons.flag_circle_rounded,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              PremiumCard(
+                style: PremiumCardStyle.elevated,
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const _FormSectionTitle(
+                      title: ProfileStrings.extraNoteTitle,
+                      subtitle: ProfileStrings.extraNoteSubtitle,
                     ),
                     const SizedBox(height: 12),
                     TextFormField(
@@ -224,12 +374,12 @@ class _ProfileViewState extends State<ProfileView> {
                       maxLines: 3,
                       minLines: 2,
                       decoration: const InputDecoration(
-                        labelText: 'Kisa Not (Opsiyonel)',
+                        labelText: ProfileStrings.extraNoteLabel,
                         alignLabelWithHint: true,
                         prefixIcon: Icon(Icons.notes_rounded),
                       ),
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 20),
                     SizedBox(
                       width: double.infinity,
                       child: FilledButton.icon(
@@ -238,10 +388,16 @@ class _ProfileViewState extends State<ProfileView> {
                             ? const SizedBox(
                                 width: 18,
                                 height: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
                               )
                             : const Icon(Icons.save_rounded),
-                        label: Text(_isSaving ? 'Kaydediliyor...' : 'Bilgileri Kaydet'),
+                        label: Text(
+                          _isSaving
+                              ? ProfileStrings.savingButton
+                              : ProfileStrings.saveButton,
+                        ),
                       ),
                     ),
                   ],
@@ -282,11 +438,90 @@ class _DateInputField extends StatelessWidget {
           suffixIcon: const Icon(Icons.calendar_month_rounded),
         ),
         child: Text(
-          value ?? 'Tarih sec',
+          value ?? ProfileStrings.datePlaceholder,
           style: TextStyle(
-            color: value == null ? tokens.mutedText : Theme.of(context).colorScheme.onSurface,
+            color: value == null
+                ? tokens.mutedText
+                : Theme.of(context).colorScheme.onSurface,
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _FormSectionTitle extends StatelessWidget {
+  const _FormSectionTitle({required this.title, required this.subtitle});
+
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.15,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          subtitle,
+          style: textTheme.bodySmall?.copyWith(
+            color: tokens.mutedText,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _InfoValueTile extends StatelessWidget {
+  const _InfoValueTile({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      decoration: BoxDecoration(
+        color: tokens.listRowBackground,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: tokens.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: textTheme.bodySmall?.copyWith(
+              color: tokens.mutedText,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: textTheme.titleMedium?.copyWith(
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
+              height: 1,
+            ),
+          ),
+        ],
       ),
     );
   }

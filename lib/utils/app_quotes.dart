@@ -1,4 +1,4 @@
-﻿class AppQuotes {
+class AppQuotes {
   static const List<String> items = [
     'Sabir en guclu disiplin bicimidir.',
     'Her gun bitirilen bir gorevdir, vazgecme.',
