@@ -6,6 +6,7 @@ import '../models/soldier_profile.dart';
 import '../services/app_state_service.dart';
 import '../theme/app_theme_tokens.dart';
 import '../utils/countdown_calculator.dart';
+import 'auth_view.dart';
 import '../widgets/page_header.dart';
 import '../widgets/premium_card.dart';
 
@@ -199,6 +200,30 @@ class _ProfileViewState extends State<ProfileView> {
     _showSnackBar(ProfileStrings.saveSuccess);
   }
 
+  Future<void> _openAuth() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AuthView(appState: widget.appState),
+      ),
+    );
+    if (!mounted) {
+      return;
+    }
+    setState(() {});
+  }
+
+  Future<void> _signOut() async {
+    final success = await widget.appState.signOutUser();
+    if (!mounted) {
+      return;
+    }
+    if (!success) {
+      _showSnackBar(widget.appState.errorMessage ?? 'Çıkış yapılamadı.');
+      return;
+    }
+    _showSnackBar('Çıkış yapıldı.');
+  }
+
   void _showSnackBar(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -208,6 +233,7 @@ class _ProfileViewState extends State<ProfileView> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final textTheme = Theme.of(context).textTheme;
     final dateFormat = DateFormat('dd.MM.yyyy');
     final countdown = (_deliveryDate != null && _dischargeDate != null)
         ? CountdownCalculator.calculate(
@@ -231,6 +257,88 @@ class _ProfileViewState extends State<ProfileView> {
                 subtitle: ProfileStrings.pageSubtitle,
               ),
               const SizedBox(height: 20),
+              PremiumCard(
+                style: PremiumCardStyle.elevated,
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      ProfileStrings.accountCardTitle,
+                      style: textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                      decoration: BoxDecoration(
+                        color: tokens.listRowBackground,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: tokens.cardBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            widget.appState.isSignedIn
+                                ? Icons.verified_user_rounded
+                                : Icons.person_off_outlined,
+                            color: widget.appState.isSignedIn
+                                ? Theme.of(context).colorScheme.primary
+                                : tokens.iconSecondary,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  widget.appState.isSignedIn
+                                      ? ProfileStrings.signedInLabel
+                                      : ProfileStrings.signedOutLabel,
+                                  style: textTheme.bodyLarge?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  widget.appState.isSignedIn
+                                      ? (widget.appState.userEmail ??
+                                            (widget.appState.userDisplayName ??
+                                                CommonStrings.unknown))
+                                      : ProfileStrings.signedOutHint,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: tokens.mutedText,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  widget.appState.authMethodLabel,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: tokens.mutedText,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          FilledButton.tonal(
+                            onPressed: widget.appState.isSignedIn
+                                ? _signOut
+                                : _openAuth,
+                            child: Text(
+                              widget.appState.isSignedIn
+                                  ? SettingsStrings.signOutAction
+                                  : ProfileStrings.openSignIn,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
               if (countdown != null) ...[
                 PremiumCard(
                   style: PremiumCardStyle.elevated,

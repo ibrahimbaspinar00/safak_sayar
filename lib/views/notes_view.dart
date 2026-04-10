@@ -49,6 +49,9 @@ class _NotesViewState extends State<NotesView> {
 
     _noteController.clear();
     FocusScope.of(context).unfocus();
+    if (!widget.appState.isSignedIn) {
+      _showSnackBar('Bulut yedekleme için giriş yapabilirsin.');
+    }
   }
 
   Future<void> _deleteNote(NoteItem note) async {

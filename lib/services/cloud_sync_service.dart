@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
@@ -66,6 +68,7 @@ class FirebaseCloudSyncService extends CloudSyncService {
 
   bool _initialized = false;
   String? _userId;
+  static const Duration _operationTimeout = Duration(seconds: 12);
 
   @override
   bool get isAvailable => _initialized && _userId != null;
@@ -80,20 +83,16 @@ class FirebaseCloudSyncService extends CloudSyncService {
     }
 
     final currentUser = _auth.currentUser;
-    if (currentUser != null) {
+    if (currentUser != null && !currentUser.isAnonymous) {
       _userId = currentUser.uid;
       _initialized = true;
       return;
     }
-
-    final userCredential = await _auth.signInAnonymously();
-    final user = userCredential.user;
-    if (user == null) {
-      throw const CloudSyncException('Anonim kimlik olusturulamadi.');
-    }
-
-    _userId = user.uid;
-    _initialized = true;
+    _initialized = false;
+    _userId = null;
+    throw const CloudSyncException(
+      'Bulut esitleme icin giris yapilmasi gerekiyor.',
+    );
   }
 
   @override
@@ -251,8 +250,17 @@ class FirebaseCloudSyncService extends CloudSyncService {
     required String operation,
   }) async {
     try {
-      await initialize();
-      return await action();
+      await initialize().timeout(_operationTimeout);
+      return await action().timeout(_operationTimeout);
+    } on TimeoutException catch (error, stackTrace) {
+      _logError(operation, error, stackTrace);
+      throw CloudSyncException('$operation zaman asimina ugradi.');
+    } on FirebaseAuthException catch (error, stackTrace) {
+      _logError(operation, error, stackTrace);
+      throw CloudSyncException('$operation kimlik dogrulama hatasi.');
+    } on FirebaseException catch (error, stackTrace) {
+      _logError(operation, error, stackTrace);
+      throw CloudSyncException('$operation bulut servisi hatasi.');
     } on CloudSyncException {
       rethrow;
     } catch (error, stackTrace) {

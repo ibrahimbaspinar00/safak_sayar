@@ -110,9 +110,20 @@ class SettingsStrings {
   static const String resetAction = 'Sıfırla';
   static const String appInfoTitle = 'Uygulama bilgisi';
   static const String cloudSyncTitle = 'Bulut yedekleme';
-  static const String cloudSyncActive = 'Etkin';
+  static const String cloudSyncConnecting = 'Bağlanıyor';
+  static const String cloudSyncConnected = 'Bulut bağlı';
+  static const String cloudSyncSynced = 'Senkronize edildi';
   static const String cloudSyncInactive = 'Yerel mod';
+  static const String cloudSyncError = 'Bağlantı hatası';
   static const String cloudSyncUserPrefix = 'Kimlik';
+  static const String cloudSyncLastSyncPrefix = 'Son senkronizasyon';
+  static const String accountTitle = 'Hesap';
+  static const String accountSubtitleSignedOut =
+      'Bulut yedekleme için giriş yap.';
+  static const String accountSubtitleSignedIn =
+      'Hesap bilgilerini ve oturumunu yönet.';
+  static const String signInAction = 'Giriş yap';
+  static const String signOutAction = 'Çıkış yap';
   static const String themeSaveError = 'Tema kaydedilirken bir sorun oluştu.';
   static const String resetDialogTitle = 'Veriler sıfırlansın mı?';
   static const String resetDialogBody =
@@ -167,6 +178,12 @@ class ProfileStrings {
   static const String datePlaceholder = 'Tarih seç';
   static const String saveButton = 'Bilgileri kaydet';
   static const String savingButton = 'Kaydediliyor...';
+  static const String accountCardTitle = 'Hesap durumu';
+  static const String signedInLabel = 'Oturum açık';
+  static const String signedOutLabel = 'Oturum kapalı';
+  static const String signedOutHint =
+      'Cloud eşitleme için giriş yaparak devam edebilirsin.';
+  static const String openSignIn = 'Giriş ekranını aç';
 }
 
 class CountdownStrings {
@@ -180,4 +197,28 @@ class CountdownStrings {
   static const String remaining = 'Kalan';
   static const String total = 'Toplam';
   static const String safak = 'ŞAFAK';
+}
+
+class AuthStrings {
+  const AuthStrings._();
+
+  static const String pageTitle = 'Hesabınla devam et';
+  static const String pageSubtitle =
+      'Bulut yedekleme ve çoklu cihaz senkronizasyonu için giriş yap.';
+  static const String signInTab = 'Giriş Yap';
+  static const String signUpTab = 'Kayıt Ol';
+  static const String emailLabel = 'E-posta';
+  static const String passwordLabel = 'Şifre';
+  static const String passwordRepeatLabel = 'Şifre (Tekrar)';
+  static const String forgotHint = 'Şifren en az 6 karakter olmalı.';
+  static const String signInButton = 'E-posta ile giriş yap';
+  static const String signUpButton = 'Yeni hesap oluştur';
+  static const String googleButton = 'Google ile devam et';
+  static const String loadingSignIn = 'Giriş yapılıyor...';
+  static const String loadingSignUp = 'Hesap oluşturuluyor...';
+  static const String loadingGoogle = 'Google hesabı bağlanıyor...';
+  static const String success = 'Giriş başarılı.';
+  static const String invalidEmail = 'Geçerli bir e-posta gir.';
+  static const String invalidPassword = 'Şifre en az 6 karakter olmalı.';
+  static const String passwordMismatch = 'Şifreler eşleşmiyor.';
 }

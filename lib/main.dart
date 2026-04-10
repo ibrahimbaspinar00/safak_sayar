@@ -1,15 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:firebase_core/firebase_core.dart';
-
 import 'config/app_metadata.dart';
 import 'config/app_strings.dart';
 import 'firebase_options.dart';
 import 'services/app_state_service.dart';
+import 'services/auth_service.dart';
 import 'services/cloud_sync_service.dart';
 import 'theme/app_theme.dart';
 import 'theme/app_theme_tokens.dart';
 import 'views/main_navigation_view.dart';
+import 'widgets/app_logo.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -57,6 +58,9 @@ class _SafakSayarAppState extends State<SafakSayarApp> {
   void initState() {
     super.initState();
     _appState = AppStateService(
+      authService: widget.firebaseEnabled
+          ? FirebaseAuthService()
+          : NoopAuthService(),
       cloudSyncService: widget.firebaseEnabled
           ? FirebaseCloudSyncService()
           : const NoopCloudSyncService(),
@@ -205,6 +209,8 @@ class _AppLoadingView extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              const AppLogo(size: 68, padding: 10),
+              const SizedBox(height: 14),
               CircularProgressIndicator(
                 strokeWidth: 3,
                 valueColor: AlwaysStoppedAnimation(tokens.progressValue),

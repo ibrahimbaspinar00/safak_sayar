@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../config/app_metadata.dart';
@@ -7,6 +8,7 @@ import '../config/app_strings.dart';
 import '../services/app_state_service.dart';
 import '../theme/app_theme_tokens.dart';
 import '../theme/theme_controller.dart';
+import 'auth_view.dart';
 import '../widgets/page_header.dart';
 import '../widgets/premium_card.dart';
 
@@ -98,6 +100,32 @@ class _SettingsViewState extends State<SettingsView> {
     _showSnackBar(SettingsStrings.resetSuccess);
   }
 
+  Future<void> _openAuth() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AuthView(appState: widget.appState),
+      ),
+    );
+    if (!mounted) {
+      return;
+    }
+    setState(() {});
+  }
+
+  Future<void> _signOut() async {
+    final success = await widget.appState.signOutUser();
+    if (!mounted) {
+      return;
+    }
+
+    if (!success) {
+      _showSnackBar(widget.appState.errorMessage ?? 'Çıkış yapılamadı.');
+      return;
+    }
+
+    _showSnackBar('Çıkış yapıldı.');
+  }
+
   Future<void> _loadSampleUser() async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -151,11 +179,41 @@ class _SettingsViewState extends State<SettingsView> {
     final dataSectionSubtitle = kReleaseMode
         ? SettingsStrings.dataOpsSubtitleRelease
         : SettingsStrings.dataOpsSubtitle;
-    final cloudSyncActive = widget.appState.isCloudSyncActive;
-    final cloudSyncStatus = cloudSyncActive
-        ? SettingsStrings.cloudSyncActive
-        : SettingsStrings.cloudSyncInactive;
+    final cloudSyncState = widget.appState.cloudSyncStatus;
+    final cloudSyncDetail = widget.appState.cloudSyncStatusDetail;
     final cloudSyncUserId = widget.appState.cloudUserId;
+    final lastCloudSyncAt = widget.appState.lastCloudSyncAt;
+    final cloudSyncStatus = switch (cloudSyncState) {
+      CloudSyncStatus.localOnly => SettingsStrings.cloudSyncInactive,
+      CloudSyncStatus.connecting => SettingsStrings.cloudSyncConnecting,
+      CloudSyncStatus.connected => SettingsStrings.cloudSyncConnected,
+      CloudSyncStatus.synced => SettingsStrings.cloudSyncSynced,
+      CloudSyncStatus.error => SettingsStrings.cloudSyncError,
+    };
+    final cloudIcon = switch (cloudSyncState) {
+      CloudSyncStatus.localOnly => Icons.cloud_off_rounded,
+      CloudSyncStatus.connecting => Icons.cloud_sync_rounded,
+      CloudSyncStatus.connected => Icons.cloud_queue_rounded,
+      CloudSyncStatus.synced => Icons.cloud_done_rounded,
+      CloudSyncStatus.error => Icons.cloud_off_rounded,
+    };
+    final cloudIconColor = switch (cloudSyncState) {
+      CloudSyncStatus.localOnly => tokens.iconSecondary,
+      CloudSyncStatus.connecting => Theme.of(context).colorScheme.primary,
+      CloudSyncStatus.connected => Theme.of(context).colorScheme.primary,
+      CloudSyncStatus.synced => Theme.of(context).colorScheme.primary,
+      CloudSyncStatus.error => Theme.of(context).colorScheme.error,
+    };
+    final cloudStatusColor = cloudSyncState == CloudSyncStatus.error
+        ? Theme.of(context).colorScheme.error
+        : tokens.mutedText;
+    final lastSyncLabel = lastCloudSyncAt == null
+        ? null
+        : '${SettingsStrings.cloudSyncLastSyncPrefix}: '
+              '${DateFormat('dd.MM.yyyy HH:mm').format(lastCloudSyncAt)}';
+    final isSignedIn = widget.appState.isSignedIn;
+    final userName = widget.appState.userDisplayName ?? CommonStrings.unknown;
+    final userEmail = widget.appState.userEmail;
 
     return Container(
       decoration: BoxDecoration(gradient: tokens.pageBackground),
@@ -232,6 +290,85 @@ class _SettingsViewState extends State<SettingsView> {
             ),
             const SizedBox(height: 14),
             PremiumCard(
+              style: PremiumCardStyle.elevated,
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _SettingsSectionHeader(
+                    title: SettingsStrings.accountTitle,
+                    subtitle: isSignedIn
+                        ? SettingsStrings.accountSubtitleSignedIn
+                        : SettingsStrings.accountSubtitleSignedOut,
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                    decoration: BoxDecoration(
+                      color: tokens.listRowBackground,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: tokens.cardBorder),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          isSignedIn
+                              ? Icons.verified_user_rounded
+                              : Icons.person_outline_rounded,
+                          color: isSignedIn
+                              ? Theme.of(context).colorScheme.primary
+                              : tokens.iconSecondary,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                isSignedIn
+                                    ? userName
+                                    : ProfileStrings.signedOutLabel,
+                                style: textTheme.bodyLarge?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              if (userEmail != null &&
+                                  userEmail.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  userEmail,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: tokens.mutedText,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 2),
+                              Text(
+                                widget.appState.authMethodLabel,
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: tokens.mutedText,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        FilledButton.tonal(
+                          onPressed: isSignedIn ? _signOut : _openAuth,
+                          child: Text(
+                            isSignedIn
+                                ? SettingsStrings.signOutAction
+                                : SettingsStrings.signInAction,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            PremiumCard(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -264,14 +401,7 @@ class _SettingsViewState extends State<SettingsView> {
                     ),
                     child: Row(
                       children: [
-                        Icon(
-                          cloudSyncActive
-                              ? Icons.cloud_done_rounded
-                              : Icons.cloud_off_rounded,
-                          color: cloudSyncActive
-                              ? Theme.of(context).colorScheme.primary
-                              : tokens.iconSecondary,
-                        ),
+                        Icon(cloudIcon, color: cloudIconColor),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Column(
@@ -287,15 +417,34 @@ class _SettingsViewState extends State<SettingsView> {
                               Text(
                                 cloudSyncStatus,
                                 style: textTheme.bodySmall?.copyWith(
-                                  color: tokens.mutedText,
+                                  color: cloudStatusColor,
                                 ),
                               ),
+                              if (cloudSyncDetail != null &&
+                                  cloudSyncDetail.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  cloudSyncDetail,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: tokens.mutedText,
+                                  ),
+                                ),
+                              ],
                               if (cloudSyncUserId != null &&
                                   cloudSyncUserId.isNotEmpty) ...[
                                 const SizedBox(height: 2),
                                 Text(
                                   '${SettingsStrings.cloudSyncUserPrefix}: '
                                   '${cloudSyncUserId.substring(0, cloudSyncUserId.length > 12 ? 12 : cloudSyncUserId.length)}',
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: tokens.mutedText,
+                                  ),
+                                ),
+                              ],
+                              if (lastSyncLabel != null) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  lastSyncLabel,
                                   style: textTheme.bodySmall?.copyWith(
                                     color: tokens.mutedText,
                                   ),

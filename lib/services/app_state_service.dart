@@ -1,28 +1,37 @@
 import 'dart:async';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../config/note_limits.dart';
 import '../models/note_item.dart';
 import '../models/soldier_profile.dart';
+import '../services/auth_service.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/local_storage_service.dart';
 import '../theme/theme_controller.dart';
 import '../utils/app_quotes.dart';
 
+enum CloudSyncStatus { localOnly, connecting, connected, synced, error }
+
 class AppStateService extends ChangeNotifier {
   AppStateService({
     LocalStorageService? storageService,
+    AuthService? authService,
     CloudSyncService? cloudSyncService,
+    this.allowCloudWithoutAuth = false,
   }) : _storageService = storageService ?? LocalStorageService(),
+       _authService = authService ?? NoopAuthService(),
        _cloudSyncService = cloudSyncService ?? const NoopCloudSyncService();
 
   static const int maxNoteLength = NoteLimits.maxContentLength;
   static const int maxNoteCount = NoteLimits.maxCount;
 
   final LocalStorageService _storageService;
+  final AuthService _authService;
   final CloudSyncService _cloudSyncService;
+  final bool allowCloudWithoutAuth;
 
   bool _isLoading = true;
   ThemeMode _themeMode = ThemeController.defaultThemeMode;
@@ -31,6 +40,11 @@ class AppStateService extends ChangeNotifier {
   String? _errorMessage;
   bool _isCloudSyncActive = false;
   String? _cloudUserId;
+  CloudSyncStatus _cloudSyncStatus = CloudSyncStatus.localOnly;
+  String? _cloudSyncStatusDetail;
+  DateTime? _lastCloudSyncAt;
+  User? _authUser;
+  StreamSubscription<User?>? _authStateSubscription;
 
   bool get isLoading => _isLoading;
   ThemeMode get themeMode => _themeMode;
@@ -41,6 +55,45 @@ class AppStateService extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   bool get isCloudSyncActive => _isCloudSyncActive;
   String? get cloudUserId => _cloudUserId;
+  CloudSyncStatus get cloudSyncStatus => _cloudSyncStatus;
+  String? get cloudSyncStatusDetail => _cloudSyncStatusDetail;
+  DateTime? get lastCloudSyncAt => _lastCloudSyncAt;
+  User? get authUser => _authUser;
+  bool get isSignedIn => _authUser != null && !_authUser!.isAnonymous;
+
+  String? get userDisplayName {
+    final rawName = _authUser?.displayName?.trim();
+    if (rawName != null && rawName.isNotEmpty) {
+      return rawName;
+    }
+
+    final email = _authUser?.email?.trim();
+    if (email != null && email.isNotEmpty) {
+      return email.split('@').first;
+    }
+    return null;
+  }
+
+  String? get userEmail => _authUser?.email;
+
+  String get authMethodLabel {
+    final providers = _authUser?.providerData;
+    if (providers != null) {
+      for (final provider in providers) {
+        if (provider.providerId == GoogleAuthProvider.PROVIDER_ID) {
+          return 'Google ile bağlı';
+        }
+        if (provider.providerId == EmailAuthProvider.PROVIDER_ID) {
+          return 'E-posta ile giriş yaptı';
+        }
+      }
+    }
+    return isSignedIn ? 'Kimlik doğrulandı' : 'Giriş yapılmadı';
+  }
+
+  bool get _supportsCloudSync => _cloudSyncService is! NoopCloudSyncService;
+  bool get _canUseCloudSync =>
+      _supportsCloudSync && (isSignedIn || allowCloudWithoutAuth);
 
   String get dailyQuote {
     final now = DateTime.now();
@@ -51,12 +104,19 @@ class AppStateService extends ChangeNotifier {
   Future<void> initialize() async {
     _isLoading = true;
     _errorMessage = null;
+    _setCloudStatus(
+      _supportsCloudSync
+          ? CloudSyncStatus.connecting
+          : CloudSyncStatus.localOnly,
+      detail: null,
+    );
     notifyListeners();
 
     final startupErrors = <String>[];
     _themeMode = await _loadThemeModeSafely(startupErrors);
     _profile = await _loadProfileSafely(startupErrors);
     _notes = await _loadNotesSafely(startupErrors);
+    await _initializeAuthState(startupErrors);
     await _syncCloudOnStartup(startupErrors);
 
     if (startupErrors.isNotEmpty) {
@@ -66,6 +126,54 @@ class AppStateService extends ChangeNotifier {
 
     _isLoading = false;
     notifyListeners();
+  }
+
+  Future<void> _initializeAuthState(List<String> startupErrors) async {
+    try {
+      _authUser = _authService.currentUser;
+      _authStateSubscription ??= _authService.authStateChanges().listen(
+        _handleAuthStateChanged,
+        onError: (Object error, StackTrace stackTrace) {
+          _logError('Auth state degisimi', error, stackTrace);
+        },
+      );
+    } catch (error, stackTrace) {
+      startupErrors.add('kimlik');
+      _authUser = null;
+      _logError('Auth baslatma', error, stackTrace);
+    }
+  }
+
+  void _handleAuthStateChanged(User? user) {
+    final changed =
+        _authUser?.uid != user?.uid ||
+        _authUser?.isAnonymous != user?.isAnonymous;
+    _authUser = user;
+
+    if (!changed) {
+      return;
+    }
+
+    if (!_canUseCloudSync) {
+      _isCloudSyncActive = false;
+      _cloudUserId = null;
+      _setCloudStatus(
+        CloudSyncStatus.localOnly,
+        detail: 'Bulut yedekleme için giriş yapmalısın.',
+      );
+      notifyListeners();
+      return;
+    }
+
+    unawaited(_syncCloudAfterAuthChange());
+  }
+
+  Future<void> _syncCloudAfterAuthChange() async {
+    final syncErrors = <String>[];
+    await _syncCloudOnStartup(syncErrors);
+    if (!_isLoading) {
+      notifyListeners();
+    }
   }
 
   Future<ThemeMode> _loadThemeModeSafely(List<String> startupErrors) async {
@@ -99,7 +207,20 @@ class AppStateService extends ChangeNotifier {
   }
 
   Future<void> _syncCloudOnStartup(List<String> startupErrors) async {
+    if (!_canUseCloudSync) {
+      _isCloudSyncActive = false;
+      _cloudUserId = null;
+      _setCloudStatus(
+        CloudSyncStatus.localOnly,
+        detail: _supportsCloudSync
+            ? 'Bulut yedekleme için giriş yapmalısın.'
+            : null,
+      );
+      return;
+    }
+
     try {
+      _setCloudStatus(CloudSyncStatus.connecting, detail: null);
       await _cloudSyncService.initialize();
       _isCloudSyncActive = _cloudSyncService.isAvailable;
       _cloudUserId = _cloudSyncService.userId;
@@ -107,16 +228,43 @@ class AppStateService extends ChangeNotifier {
       startupErrors.add('bulut');
       _isCloudSyncActive = false;
       _cloudUserId = null;
+      _setCloudStatus(
+        CloudSyncStatus.error,
+        detail: 'Bulut bağlantısı başlatılamadı. Tekrar giriş yapmayı dene.',
+      );
       _logError('Bulut baglanti baslatma', error, stackTrace);
       return;
     }
 
     if (!_isCloudSyncActive) {
+      _setCloudStatus(
+        CloudSyncStatus.localOnly,
+        detail: 'Bulut servisi kullanılamıyor. Yerel modda devam ediliyor.',
+      );
       return;
     }
 
+    _setCloudStatus(CloudSyncStatus.connected, detail: null);
     await _hydrateFromCloudIfNeeded(startupErrors);
     await _pushLocalStateToCloud(startupErrors);
+
+    final hasCloudError = startupErrors.any(
+      (value) => value == 'bulut-profil' || value == 'bulut-not',
+    );
+    final hasCloudWriteError = startupErrors.any(
+      (value) => value == 'profil-esitleme' || value == 'not-esitleme',
+    );
+
+    if (hasCloudError || hasCloudWriteError) {
+      _setCloudStatus(
+        CloudSyncStatus.error,
+        detail: 'Bulut eşitlemede kısmi sorun yaşandı. Yerel veri korunuyor.',
+      );
+      return;
+    }
+
+    _lastCloudSyncAt = DateTime.now();
+    _setCloudStatus(CloudSyncStatus.synced, detail: null);
   }
 
   Future<void> _hydrateFromCloudIfNeeded(List<String> startupErrors) async {
@@ -175,59 +323,196 @@ class AppStateService extends ChangeNotifier {
     }
   }
 
-  Future<void> _syncProfileToCloudBestEffort(SoldierProfile profile) async {
+  Future<void> _syncProfileToCloudBestEffort(SoldierProfile profile) {
+    return _runCloudTaskBestEffort(
+      operation: 'Buluta profil kaydi',
+      action: () => _cloudSyncService.saveProfile(profile),
+    );
+  }
+
+  Future<void> _syncNoteUpsertToCloudBestEffort(NoteItem note) {
+    return _runCloudTaskBestEffort(
+      operation: 'Buluta not kaydi',
+      action: () => _cloudSyncService.upsertNote(note),
+    );
+  }
+
+  Future<void> _syncNoteDeleteToCloudBestEffort(String noteId) {
+    return _runCloudTaskBestEffort(
+      operation: 'Buluttan not silme',
+      action: () => _cloudSyncService.deleteNote(noteId),
+    );
+  }
+
+  Future<void> _clearCloudDataBestEffort() {
+    return _runCloudTaskBestEffort(
+      operation: 'Bulut veri temizleme',
+      action: _cloudSyncService.clearAllData,
+      successStatus: CloudSyncStatus.connected,
+    );
+  }
+
+  Future<void> _runCloudTaskBestEffort({
+    required String operation,
+    required Future<void> Function() action,
+    CloudSyncStatus successStatus = CloudSyncStatus.synced,
+  }) async {
+    if (!_canUseCloudSync) {
+      _isCloudSyncActive = false;
+      _cloudUserId = null;
+      _setCloudStatus(
+        CloudSyncStatus.localOnly,
+        detail: _supportsCloudSync
+            ? 'Bulut eşitleme için önce giriş yapmalısın.'
+            : null,
+        notify: true,
+      );
+      return;
+    }
+
     try {
+      _setCloudStatus(CloudSyncStatus.connecting, detail: null, notify: true);
       await _cloudSyncService.initialize();
       _isCloudSyncActive = _cloudSyncService.isAvailable;
       _cloudUserId = _cloudSyncService.userId;
       if (!_isCloudSyncActive) {
+        _setCloudStatus(
+          CloudSyncStatus.localOnly,
+          detail: 'Bulut servisi kullanılamıyor. Yerel modda devam ediliyor.',
+          notify: true,
+        );
         return;
       }
-      await _cloudSyncService.saveProfile(profile);
+
+      _setCloudStatus(CloudSyncStatus.connected, detail: null, notify: true);
+      await action();
+      _lastCloudSyncAt = DateTime.now();
+      _setCloudStatus(successStatus, detail: null, notify: true);
     } catch (error, stackTrace) {
-      _logError('Buluta profil kaydi', error, stackTrace);
+      _setCloudStatus(
+        CloudSyncStatus.error,
+        detail:
+            'Bağlantı veya yetki hatası nedeniyle bulut eşitleme yapılamadı.',
+        notify: true,
+      );
+      _logError(operation, error, stackTrace);
     }
   }
 
-  Future<void> _syncNoteUpsertToCloudBestEffort(NoteItem note) async {
-    try {
-      await _cloudSyncService.initialize();
-      _isCloudSyncActive = _cloudSyncService.isAvailable;
-      _cloudUserId = _cloudSyncService.userId;
-      if (!_isCloudSyncActive) {
-        return;
-      }
-      await _cloudSyncService.upsertNote(note);
-    } catch (error, stackTrace) {
-      _logError('Buluta not kaydi', error, stackTrace);
+  void _setCloudStatus(
+    CloudSyncStatus status, {
+    required String? detail,
+    bool notify = false,
+  }) {
+    final changed =
+        _cloudSyncStatus != status || _cloudSyncStatusDetail != detail;
+    _cloudSyncStatus = status;
+    _cloudSyncStatusDetail = detail;
+    if (notify && changed) {
+      notifyListeners();
     }
   }
 
-  Future<void> _syncNoteDeleteToCloudBestEffort(String noteId) async {
+  Future<bool> signInWithGoogle() async {
     try {
-      await _cloudSyncService.initialize();
-      _isCloudSyncActive = _cloudSyncService.isAvailable;
-      _cloudUserId = _cloudSyncService.userId;
-      if (!_isCloudSyncActive) {
-        return;
-      }
-      await _cloudSyncService.deleteNote(noteId);
+      await _authService.signInWithGoogle();
+      _authUser = _authService.currentUser;
+      _errorMessage = null;
+      await _syncCloudAfterAuthChange();
+      return true;
     } catch (error, stackTrace) {
-      _logError('Buluttan not silme', error, stackTrace);
+      final mapped = mapAuthException(error);
+      _setError(_authErrorMessage(mapped), error, stackTrace);
+      notifyListeners();
+      return false;
     }
   }
 
-  Future<void> _clearCloudDataBestEffort() async {
+  Future<bool> signInWithEmailPassword({
+    required String email,
+    required String password,
+  }) async {
     try {
-      await _cloudSyncService.initialize();
-      _isCloudSyncActive = _cloudSyncService.isAvailable;
-      _cloudUserId = _cloudSyncService.userId;
-      if (!_isCloudSyncActive) {
-        return;
-      }
-      await _cloudSyncService.clearAllData();
+      await _authService.signInWithEmailPassword(
+        email: email,
+        password: password,
+      );
+      _authUser = _authService.currentUser;
+      _errorMessage = null;
+      await _syncCloudAfterAuthChange();
+      return true;
     } catch (error, stackTrace) {
-      _logError('Bulut veri temizleme', error, stackTrace);
+      final mapped = mapAuthException(error);
+      _setError(_authErrorMessage(mapped), error, stackTrace);
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> signUpWithEmailPassword({
+    required String email,
+    required String password,
+  }) async {
+    try {
+      await _authService.signUpWithEmailPassword(
+        email: email,
+        password: password,
+      );
+      _authUser = _authService.currentUser;
+      _errorMessage = null;
+      await _syncCloudAfterAuthChange();
+      return true;
+    } catch (error, stackTrace) {
+      final mapped = mapAuthException(error);
+      _setError(_authErrorMessage(mapped), error, stackTrace);
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> signOutUser() async {
+    try {
+      await _authService.signOut();
+      _authUser = null;
+      _isCloudSyncActive = false;
+      _cloudUserId = null;
+      _cloudSyncStatus = CloudSyncStatus.localOnly;
+      _cloudSyncStatusDetail =
+          'Çıkış yapıldı. Bulut eşitleme için tekrar giriş yap.';
+      _errorMessage = null;
+      notifyListeners();
+      return true;
+    } catch (error, stackTrace) {
+      _setError('Çıkış yapılamadı.', error, stackTrace);
+      notifyListeners();
+      return false;
+    }
+  }
+
+  String _authErrorMessage(AuthFlowException error) {
+    switch (error.code) {
+      case AuthErrorCode.invalidCredentials:
+        return 'E-posta veya şifre hatalı.';
+      case AuthErrorCode.invalidEmail:
+        return 'E-posta adresi geçerli değil.';
+      case AuthErrorCode.userNotFound:
+        return 'Bu e-posta ile kayıtlı bir hesap bulunamadı.';
+      case AuthErrorCode.wrongPassword:
+        return 'Şifre yanlış. Lütfen tekrar dene.';
+      case AuthErrorCode.emailAlreadyInUse:
+        return 'Bu e-posta adresi zaten kullanımda.';
+      case AuthErrorCode.weakPassword:
+        return 'Şifre çok zayıf. En az 6 karakter kullan.';
+      case AuthErrorCode.networkError:
+        return 'İnternet bağlantısı yok. Lütfen bağlantını kontrol et.';
+      case AuthErrorCode.tooManyRequests:
+        return 'Çok fazla deneme yapıldı. Lütfen biraz sonra tekrar dene.';
+      case AuthErrorCode.googleCancelled:
+        return 'Google ile giriş iptal edildi.';
+      case AuthErrorCode.firebaseUnavailable:
+        return 'Firebase bağlantısı hazır değil. Lütfen tekrar dene.';
+      case AuthErrorCode.unknown:
+        return 'Giriş işlemi sırasında beklenmeyen bir hata oluştu.';
     }
   }
 
@@ -460,5 +745,11 @@ class AppStateService extends ChangeNotifier {
       debugPrint('AppStateService [$context] error: $error\n$stackTrace');
       return true;
     }());
+  }
+
+  @override
+  void dispose() {
+    _authStateSubscription?.cancel();
+    super.dispose();
   }
 }

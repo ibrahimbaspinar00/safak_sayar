@@ -9,6 +9,7 @@ import '../theme/app_theme_tokens.dart';
 import '../utils/countdown_calculator.dart';
 import '../widgets/countdown_hero_card.dart';
 import '../widgets/detail_row.dart';
+import '../widgets/app_logo.dart';
 import '../widgets/page_header.dart';
 import '../widgets/premium_card.dart';
 import '../widgets/profile_empty_state.dart';
@@ -103,7 +104,6 @@ class HomeView extends StatelessWidget {
       dischargeDate: profile.dischargeDate,
     );
 
-    final tokens = context.appTokens;
     final textTheme = Theme.of(context).textTheme;
     final dateFormat = DateFormat('dd.MM.yyyy');
 
@@ -115,15 +115,7 @@ class HomeView extends StatelessWidget {
           title: HomeStrings.dashboardTitle,
           subtitle:
               '${profile.fullName} ${HomeStrings.dashboardSubtitleSuffix}',
-          trailing: Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: tokens.badgeBackground,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: tokens.cardBorder),
-            ),
-            child: Icon(Icons.shield_moon_rounded, color: tokens.iconPrimary),
-          ),
+          trailing: const AppLogo(size: 26, padding: 7),
         ),
         const SizedBox(height: 20),
         CountdownHeroCard(stats: stats),
