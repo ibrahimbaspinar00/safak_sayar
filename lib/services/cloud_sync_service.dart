@@ -22,6 +22,7 @@ abstract class CloudSyncService {
   Future<void> upsertNote(NoteItem note);
   Future<void> deleteNote(String id);
   Future<void> clearAllData();
+  void resetSession();
 }
 
 class NoopCloudSyncService extends CloudSyncService {
@@ -56,6 +57,9 @@ class NoopCloudSyncService extends CloudSyncService {
 
   @override
   Future<void> clearAllData() async {}
+
+  @override
+  void resetSession() {}
 }
 
 class FirebaseCloudSyncService extends CloudSyncService {
@@ -78,21 +82,20 @@ class FirebaseCloudSyncService extends CloudSyncService {
 
   @override
   Future<void> initialize() async {
-    if (_initialized && _userId != null) {
+    final currentUser = _auth.currentUser;
+    if (currentUser == null || currentUser.isAnonymous) {
+      resetSession();
+      throw const CloudSyncException(
+        'Bulut esitleme icin giris yapilmasi gerekiyor.',
+      );
+    }
+
+    if (_initialized && _userId == currentUser.uid) {
       return;
     }
 
-    final currentUser = _auth.currentUser;
-    if (currentUser != null && !currentUser.isAnonymous) {
-      _userId = currentUser.uid;
-      _initialized = true;
-      return;
-    }
-    _initialized = false;
-    _userId = null;
-    throw const CloudSyncException(
-      'Bulut esitleme icin giris yapilmasi gerekiyor.',
-    );
+    _userId = currentUser.uid;
+    _initialized = true;
   }
 
   @override
@@ -107,7 +110,14 @@ class FirebaseCloudSyncService extends CloudSyncService {
       if (profileRaw is! Map<String, dynamic>) {
         return null;
       }
-      return profileRaw;
+      final profileUpdatedAt = _parseDateTime(data['profileUpdatedAt']);
+      if (profileUpdatedAt == null) {
+        return profileRaw;
+      }
+      return <String, dynamic>{
+        ...profileRaw,
+        'updatedAt': profileRaw['updatedAt'] ?? profileUpdatedAt,
+      };
     }, operation: 'Bulut profil yukleme');
 
     if (profileMap == null) {
@@ -296,7 +306,12 @@ class FirebaseCloudSyncService extends CloudSyncService {
     if (content.length > NoteLimits.maxContentLength) {
       return null;
     }
-    return NoteItem(id: id, content: content, createdAt: note.createdAt);
+    return NoteItem(
+      id: id,
+      content: content,
+      createdAt: note.createdAt,
+      updatedAt: note.updatedAt,
+    );
   }
 
   NoteItem? _parseNoteDocument(String fallbackId, Map<String, dynamic> data) {
@@ -311,10 +326,17 @@ class FirebaseCloudSyncService extends CloudSyncService {
     }
 
     final createdAt = _parseDateTime(data['createdAt']) ?? DateTime.now();
-    return NoteItem(id: id, content: content, createdAt: createdAt);
+    final updatedAt = _parseDateTime(data['updatedAt']) ?? createdAt;
+    return NoteItem(
+      id: id,
+      content: content,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+    );
   }
 
   Map<String, dynamic> _profileToFirestore(SoldierProfile profile) {
+    final updatedAt = profile.updatedAt ?? DateTime.now();
     return <String, dynamic>{
       'fullName': profile.fullName,
       'hometown': profile.hometown,
@@ -323,15 +345,17 @@ class FirebaseCloudSyncService extends CloudSyncService {
       'deliveryDate': Timestamp.fromDate(profile.deliveryDate),
       'dischargeDate': Timestamp.fromDate(profile.dischargeDate),
       'shortNote': profile.shortNote,
+      'updatedAt': Timestamp.fromDate(updatedAt),
     };
   }
 
   Map<String, dynamic> _noteToFirestore(NoteItem note) {
+    final updatedAt = note.updatedAt ?? note.createdAt;
     return <String, dynamic>{
       'id': note.id,
       'content': note.content,
       'createdAt': Timestamp.fromDate(note.createdAt),
-      'updatedAt': FieldValue.serverTimestamp(),
+      'updatedAt': Timestamp.fromDate(updatedAt),
     };
   }
 
@@ -347,6 +371,9 @@ class FirebaseCloudSyncService extends CloudSyncService {
           (_parseDateTime(source['dischargeDate']) ?? DateTime.now())
               .toIso8601String(),
       'shortNote': (source['shortNote'] as String? ?? '').trim(),
+      'updatedAt':
+          (_parseDateTime(source['updatedAt']) ?? DateTime.now())
+              .toIso8601String(),
     };
   }
 
@@ -390,6 +417,12 @@ class FirebaseCloudSyncService extends CloudSyncService {
       throw const CloudSyncException('Bulut kimligi hazir degil.');
     }
     return uid;
+  }
+
+  @override
+  void resetSession() {
+    _initialized = false;
+    _userId = null;
   }
 
   void _logError(String context, Object error, StackTrace stackTrace) {

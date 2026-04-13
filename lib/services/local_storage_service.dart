@@ -15,6 +15,8 @@ class LocalStorageService {
   static const String _noteItemPrefix = 'military_note_';
   static const String _themeModeKey = 'theme_mode';
   static const String _legacyThemeBoolKey = 'is_dark_mode';
+  static const String _deletedNotesKey = 'military_deleted_notes_v1';
+  static const Duration _deletedNoteRetention = Duration(days: 45);
 
   String _noteItemKey(String id) => '$_noteItemPrefix$id';
 
@@ -51,6 +53,7 @@ class LocalStorageService {
     return _withStorageGuard('Not kaydi', () async {
       final prefs = await SharedPreferences.getInstance();
       final cleanedNotes = _sanitizeNotes(notes, allowTruncate: false);
+      _validateNotesPayloadLimit(cleanedNotes);
       final nextIds = cleanedNotes
           .map((note) => note.id)
           .toList(growable: false);
@@ -72,6 +75,8 @@ class LocalStorageService {
         await prefs.setStringList(_notesIndexKey, nextIds),
         operation: 'Not indeks kaydi',
       );
+
+      await _removeDeletedNotesForIds(prefs, nextIdSet);
 
       for (final id in previousIds) {
         if (!nextIdSet.contains(id)) {
@@ -101,6 +106,12 @@ class LocalStorageService {
         normalized.id,
         ...currentIds.where((id) => id != normalized.id),
       ];
+      final loaded = _loadIndexedNotes(prefs, currentIds).notes;
+      final projectedNotes = <NoteItem>[
+        normalized,
+        ...loaded.where((item) => item.id != normalized.id),
+      ];
+      _validateNotesPayloadLimit(projectedNotes);
 
       _requireWrite(
         await prefs.setString(
@@ -113,6 +124,7 @@ class LocalStorageService {
         await prefs.setStringList(_notesIndexKey, updatedIds),
         operation: 'Not indeks guncelleme',
       );
+      await _removeDeletedNoteRecordIfExists(prefs, normalized.id);
     });
   }
 
@@ -134,6 +146,12 @@ class LocalStorageService {
       final updatedIds = idExists
           ? currentIds
           : <String>[normalized.id, ...currentIds];
+      final loaded = _loadIndexedNotes(prefs, currentIds).notes;
+      final projectedNotes = <NoteItem>[
+        ...loaded.where((item) => item.id != normalized.id),
+        normalized,
+      ];
+      _validateNotesPayloadLimit(projectedNotes);
 
       _requireWrite(
         await prefs.setString(
@@ -146,6 +164,7 @@ class LocalStorageService {
         await prefs.setStringList(_notesIndexKey, updatedIds),
         operation: 'Not indeks guncelleme',
       );
+      await _removeDeletedNoteRecordIfExists(prefs, normalized.id);
     });
   }
 
@@ -169,6 +188,38 @@ class LocalStorageService {
         operation: 'Not indeks guncelleme',
       );
       await _tryBestEffortRemove(prefs, _noteItemKey(trimmedId));
+      await _upsertDeletedNoteRecord(prefs, trimmedId, DateTime.now());
+    });
+  }
+
+  Future<Map<String, DateTime>> loadDeletedNotes() {
+    return _withStorageGuard('Silinen notlar yukleme', () async {
+      final prefs = await SharedPreferences.getInstance();
+      final deletedNotes = _readDeletedNotesFromPrefs(prefs);
+      await _writeDeletedNotesIfChanged(prefs, deletedNotes);
+      return deletedNotes;
+    });
+  }
+
+  Future<void> saveDeletedNotes(Map<String, DateTime> deletedNotes) {
+    return _withStorageGuard('Silinen notlar kaydi', () async {
+      final prefs = await SharedPreferences.getInstance();
+      final normalized = _sanitizeDeletedNotes(
+        deletedNotes,
+        now: DateTime.now(),
+      );
+      await _persistDeletedNotes(prefs, normalized);
+    });
+  }
+
+  Future<void> clearDeletedNote(String id) {
+    return _withStorageGuard('Silinen not temizleme', () async {
+      final prefs = await SharedPreferences.getInstance();
+      final trimmedId = id.trim();
+      if (trimmedId.isEmpty) {
+        return;
+      }
+      await _removeDeletedNoteRecordIfExists(prefs, trimmedId);
     });
   }
 
@@ -305,7 +356,12 @@ class LocalStorageService {
       return null;
     }
 
-    return NoteItem(id: id, content: content, createdAt: note.createdAt);
+    return NoteItem(
+      id: id,
+      content: content,
+      createdAt: note.createdAt,
+      updatedAt: note.updatedAt,
+    );
   }
 
   List<String> _uniqueIds(Iterable<String> ids) {
@@ -320,6 +376,180 @@ class LocalStorageService {
       result.add(id);
     }
     return result;
+  }
+
+  void _validateNotesPayloadLimit(List<NoteItem> notes) {
+    final payloadBytes = _estimateNotesPayloadBytes(notes);
+    if (payloadBytes > NoteLimits.maxTotalPayloadBytes) {
+      throw LocalStorageException(
+        'Not depolama limiti doldu. Lütfen eski notları silerek devam et.',
+      );
+    }
+  }
+
+  int _estimateNotesPayloadBytes(List<NoteItem> notes) {
+    final encoded = jsonEncode(
+      notes.map((note) => note.toJson()).toList(growable: false),
+    );
+    return utf8.encode(encoded).length;
+  }
+
+  Map<String, DateTime> _readDeletedNotesFromPrefs(SharedPreferences prefs) {
+    final raw = prefs.getString(_deletedNotesKey);
+    if (raw == null || raw.isEmpty) {
+      return <String, DateTime>{};
+    }
+
+    final decoded = _decodeDeletedNotesMap(raw);
+    return _sanitizeDeletedNotes(decoded, now: DateTime.now());
+  }
+
+  Map<String, DateTime> _decodeDeletedNotesMap(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) {
+        return <String, DateTime>{};
+      }
+
+      final parsed = <String, DateTime>{};
+      for (final entry in decoded.entries) {
+        final id = entry.key.trim();
+        final date = DateTime.tryParse(entry.value.toString());
+        if (id.isEmpty || date == null) {
+          continue;
+        }
+        parsed[id] = date;
+      }
+      return parsed;
+    } catch (_) {
+      return <String, DateTime>{};
+    }
+  }
+
+  Map<String, DateTime> _sanitizeDeletedNotes(
+    Map<String, DateTime> deletedNotes, {
+    required DateTime now,
+  }) {
+    final threshold = now.subtract(_deletedNoteRetention);
+    final normalized = <String, DateTime>{};
+    for (final entry in deletedNotes.entries) {
+      final id = entry.key.trim();
+      if (id.isEmpty) {
+        continue;
+      }
+      final deletedAt = entry.value;
+      if (deletedAt.isBefore(threshold)) {
+        continue;
+      }
+      normalized[id] = deletedAt;
+    }
+    return normalized;
+  }
+
+  Future<void> _writeDeletedNotesIfChanged(
+    SharedPreferences prefs,
+    Map<String, DateTime> normalized,
+  ) async {
+    final current = _readDeletedNotesFromPrefsRaw(prefs);
+    if (_deletedNotesEqual(current, normalized)) {
+      return;
+    }
+    await _persistDeletedNotes(prefs, normalized);
+  }
+
+  bool _deletedNotesEqual(
+    Map<String, DateTime> first,
+    Map<String, DateTime> second,
+  ) {
+    if (identical(first, second)) {
+      return true;
+    }
+    if (first.length != second.length) {
+      return false;
+    }
+    for (final entry in first.entries) {
+      if (second[entry.key] != entry.value) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Map<String, DateTime> _readDeletedNotesFromPrefsRaw(SharedPreferences prefs) {
+    final raw = prefs.getString(_deletedNotesKey);
+    if (raw == null || raw.isEmpty) {
+      return <String, DateTime>{};
+    }
+    return _decodeDeletedNotesMap(raw);
+  }
+
+  Future<void> _persistDeletedNotes(
+    SharedPreferences prefs,
+    Map<String, DateTime> deletedNotes,
+  ) async {
+    if (deletedNotes.isEmpty) {
+      await _tryBestEffortRemove(prefs, _deletedNotesKey);
+      return;
+    }
+
+    final serializable = <String, String>{
+      for (final entry in deletedNotes.entries)
+        entry.key: entry.value.toIso8601String(),
+    };
+    _requireWrite(
+      await prefs.setString(_deletedNotesKey, jsonEncode(serializable)),
+      operation: 'Silinen not kaydi',
+    );
+  }
+
+  Future<void> _upsertDeletedNoteRecord(
+    SharedPreferences prefs,
+    String id,
+    DateTime deletedAt,
+  ) async {
+    final deletedNotes = _readDeletedNotesFromPrefs(prefs);
+    deletedNotes[id] = deletedAt;
+    await _persistDeletedNotes(
+      prefs,
+      _sanitizeDeletedNotes(deletedNotes, now: DateTime.now()),
+    );
+  }
+
+  Future<void> _removeDeletedNoteRecordIfExists(
+    SharedPreferences prefs,
+    String id,
+  ) async {
+    final deletedNotes = _readDeletedNotesFromPrefs(prefs);
+    if (deletedNotes.remove(id) == null) {
+      return;
+    }
+    await _persistDeletedNotes(
+      prefs,
+      _sanitizeDeletedNotes(deletedNotes, now: DateTime.now()),
+    );
+  }
+
+  Future<void> _removeDeletedNotesForIds(
+    SharedPreferences prefs,
+    Set<String> ids,
+  ) async {
+    if (ids.isEmpty) {
+      return;
+    }
+    final deletedNotes = _readDeletedNotesFromPrefs(prefs);
+    var changed = false;
+    for (final id in ids) {
+      if (deletedNotes.remove(id) != null) {
+        changed = true;
+      }
+    }
+    if (!changed) {
+      return;
+    }
+    await _persistDeletedNotes(
+      prefs,
+      _sanitizeDeletedNotes(deletedNotes, now: DateTime.now()),
+    );
   }
 
   Future<void> saveThemeMode(ThemeMode themeMode) {
@@ -382,6 +612,11 @@ class LocalStorageService {
         prefs,
         _legacyThemeBoolKey,
         operation: 'Eski tema temizleme',
+      );
+      await _removeIfExists(
+        prefs,
+        _deletedNotesKey,
+        operation: 'Silinen not temizleme',
       );
     });
   }

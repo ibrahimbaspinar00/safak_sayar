@@ -15,6 +15,7 @@ abstract class AuthService {
     required String password,
   });
   Future<void> signOut();
+  Future<void> deleteCurrentUser();
 }
 
 class FirebaseAuthService implements AuthService {
@@ -74,6 +75,15 @@ class FirebaseAuthService implements AuthService {
       // Best-effort Google sign-out.
     }
   }
+
+  @override
+  Future<void> deleteCurrentUser() async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw const AuthFlowException(AuthErrorCode.userNotFound);
+    }
+    await user.delete();
+  }
 }
 
 class NoopAuthService implements AuthService {
@@ -106,6 +116,11 @@ class NoopAuthService implements AuthService {
 
   @override
   Future<void> signOut() async {}
+
+  @override
+  Future<void> deleteCurrentUser() async {
+    throw const AuthFlowException(AuthErrorCode.firebaseUnavailable);
+  }
 }
 
 enum AuthErrorCode {
@@ -118,6 +133,7 @@ enum AuthErrorCode {
   networkError,
   tooManyRequests,
   googleCancelled,
+  requiresRecentLogin,
   firebaseUnavailable,
   unknown,
 }
@@ -155,6 +171,8 @@ AuthFlowException mapAuthException(Object error) {
         return const AuthFlowException(AuthErrorCode.networkError);
       case 'too-many-requests':
         return const AuthFlowException(AuthErrorCode.tooManyRequests);
+      case 'requires-recent-login':
+        return const AuthFlowException(AuthErrorCode.requiresRecentLogin);
       default:
         return AuthFlowException(AuthErrorCode.unknown, message: error.message);
     }

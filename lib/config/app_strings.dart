@@ -1,7 +1,3 @@
-class AppStrings {
-  const AppStrings._();
-}
-
 class CommonStrings {
   const CommonStrings._();
 
@@ -110,6 +106,7 @@ class SettingsStrings {
   static const String resetAction = 'Sıfırla';
   static const String appInfoTitle = 'Uygulama bilgisi';
   static const String cloudSyncTitle = 'Bulut yedekleme';
+  static const String legalTitle = 'Yasal';
   static const String cloudSyncConnecting = 'Bağlanıyor';
   static const String cloudSyncConnected = 'Bulut bağlı';
   static const String cloudSyncSynced = 'Senkronize edildi';
@@ -124,6 +121,23 @@ class SettingsStrings {
       'Hesap bilgilerini ve oturumunu yönet.';
   static const String signInAction = 'Giriş yap';
   static const String signOutAction = 'Çıkış yap';
+  static const String deleteAccountAction = 'Hesabı sil';
+  static const String deleteAccountTitle = 'Hesap silme';
+  static const String deleteAccountSubtitle =
+      'Hesap ve ilişkili bulut verilerin kalıcı olarak silinir.';
+  static const String deleteAccountDialogTitle = 'Hesap silinsin mi?';
+  static const String deleteAccountDialogBody =
+      'Bu işlem geri alınamaz. Hesap kalıcı olarak silinecek ve bulut verilerin kaldırılmaya çalışılacak.';
+  static const String deleteAccountDialogConfirm = 'Evet, hesabı sil';
+  static const String deleteAccountSuccess = 'Hesap başarıyla silindi.';
+  static const String deleteAccountErrorFallback =
+      'Hesap silinirken bir sorun oluştu.';
+  static const String privacyPolicyTitle = 'Gizlilik politikası';
+  static const String privacyPolicySubtitle =
+      'Veri toplama ve işleme politikalarını görüntüle.';
+  static const String privacyPolicyAction = 'Aç';
+  static const String privacyPolicyOpenError =
+      'Gizlilik politikası bağlantısı açılamadı.';
   static const String themeSaveError = 'Tema kaydedilirken bir sorun oluştu.';
   static const String resetDialogTitle = 'Veriler sıfırlansın mı?';
   static const String resetDialogBody =
@@ -221,4 +235,6 @@ class AuthStrings {
   static const String invalidEmail = 'Geçerli bir e-posta gir.';
   static const String invalidPassword = 'Şifre en az 6 karakter olmalı.';
   static const String passwordMismatch = 'Şifreler eşleşmiyor.';
+  static const String requiresRecentLogin =
+      'Güvenlik nedeniyle hesabı silmeden önce yeniden giriş yapmalısın.';
 }

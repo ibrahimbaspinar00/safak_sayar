@@ -113,6 +113,12 @@ class FakeCloudSyncService extends CloudSyncService {
     _backend.notesById.clear();
   }
 
+  @override
+  void resetSession() {
+    _initialized = false;
+    _userId = null;
+  }
+
   void _ensureReady() {
     if (!isAvailable) {
       throw const CloudSyncException('service unavailable');

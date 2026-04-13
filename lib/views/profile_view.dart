@@ -5,6 +5,7 @@ import '../config/app_strings.dart';
 import '../models/soldier_profile.dart';
 import '../services/app_state_service.dart';
 import '../theme/app_theme_tokens.dart';
+import '../utils/snackbar_helper.dart';
 import '../utils/countdown_calculator.dart';
 import 'auth_view.dart';
 import '../widgets/page_header.dart';
@@ -139,6 +140,9 @@ class _ProfileViewState extends State<ProfileView> {
       confirmText: ProfileStrings.dateConfirm,
     );
 
+    if (!mounted) {
+      return;
+    }
     if (picked == null) {
       return;
     }
@@ -162,12 +166,12 @@ class _ProfileViewState extends State<ProfileView> {
     }
 
     if (_deliveryDate == null || _dischargeDate == null) {
-      _showSnackBar(ProfileStrings.missingDates);
+      showAppSnackBar(context, ProfileStrings.missingDates);
       return;
     }
 
     if (_dischargeDate!.isBefore(_deliveryDate!)) {
-      _showSnackBar(ProfileStrings.invalidDateRange);
+      showAppSnackBar(context, ProfileStrings.invalidDateRange);
       return;
     }
 
@@ -191,13 +195,14 @@ class _ProfileViewState extends State<ProfileView> {
 
     setState(() => _isSaving = false);
     if (!saved) {
-      _showSnackBar(
+      showAppSnackBar(
+        context,
         widget.appState.errorMessage ?? ProfileStrings.saveErrorFallback,
       );
       return;
     }
 
-    _showSnackBar(ProfileStrings.saveSuccess);
+    showAppSnackBar(context, ProfileStrings.saveSuccess);
   }
 
   Future<void> _openAuth() async {
@@ -218,16 +223,66 @@ class _ProfileViewState extends State<ProfileView> {
       return;
     }
     if (!success) {
-      _showSnackBar(widget.appState.errorMessage ?? 'Çıkış yapılamadı.');
+      showAppSnackBar(
+        context,
+        widget.appState.errorMessage ?? 'Çıkış yapılamadı.',
+      );
       return;
     }
-    _showSnackBar('Çıkış yapıldı.');
+    showAppSnackBar(context, 'Çıkış yapıldı.');
+    setState(() {});
   }
 
-  void _showSnackBar(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+  Future<void> _deleteAccount() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: const Text(SettingsStrings.deleteAccountDialogTitle),
+          content: const Text(SettingsStrings.deleteAccountDialogBody),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text(CommonStrings.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text(SettingsStrings.deleteAccountDialogConfirm),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true) {
+      return;
+    }
+
+    final deleted = await widget.appState.deleteAccount();
+    if (!mounted) {
+      return;
+    }
+
+    if (!deleted) {
+      showAppSnackBar(
+        context,
+        widget.appState.errorMessage ??
+            SettingsStrings.deleteAccountErrorFallback,
+      );
+      return;
+    }
+
+    final warning = widget.appState.errorMessage;
+    if (warning != null && warning.isNotEmpty) {
+      showAppSnackBar(
+        context,
+        '${SettingsStrings.deleteAccountSuccess} $warning',
+      );
+      widget.appState.clearError(notify: false);
+    } else {
+      showAppSnackBar(context, SettingsStrings.deleteAccountSuccess);
+    }
+    setState(() {});
   }
 
   @override
@@ -335,6 +390,26 @@ class _ProfileViewState extends State<ProfileView> {
                         ],
                       ),
                     ),
+                    if (widget.appState.isSignedIn) ...[
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: _deleteAccount,
+                          icon: Icon(
+                            Icons.delete_forever_rounded,
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                          label: Text(
+                            SettingsStrings.deleteAccountAction,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

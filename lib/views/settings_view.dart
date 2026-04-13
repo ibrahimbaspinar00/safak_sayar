@@ -2,12 +2,15 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../config/app_links.dart';
 import '../config/app_metadata.dart';
 import '../config/app_strings.dart';
 import '../services/app_state_service.dart';
 import '../theme/app_theme_tokens.dart';
 import '../theme/theme_controller.dart';
+import '../utils/snackbar_helper.dart';
 import 'auth_view.dart';
 import '../widgets/page_header.dart';
 import '../widgets/premium_card.dart';
@@ -55,7 +58,8 @@ class _SettingsViewState extends State<SettingsView> {
       return;
     }
 
-    _showSnackBar(
+    showAppSnackBar(
+      context,
       widget.appState.errorMessage ?? SettingsStrings.themeSaveError,
     );
   }
@@ -91,13 +95,14 @@ class _SettingsViewState extends State<SettingsView> {
     }
 
     if (!resetDone) {
-      _showSnackBar(
+      showAppSnackBar(
+        context,
         widget.appState.errorMessage ?? SettingsStrings.resetErrorFallback,
       );
       return;
     }
 
-    _showSnackBar(SettingsStrings.resetSuccess);
+    showAppSnackBar(context, SettingsStrings.resetSuccess);
   }
 
   Future<void> _openAuth() async {
@@ -119,11 +124,15 @@ class _SettingsViewState extends State<SettingsView> {
     }
 
     if (!success) {
-      _showSnackBar(widget.appState.errorMessage ?? 'Çıkış yapılamadı.');
+      showAppSnackBar(
+        context,
+        widget.appState.errorMessage ?? 'Çıkış yapılamadı.',
+      );
       return;
     }
 
-    _showSnackBar('Çıkış yapıldı.');
+    showAppSnackBar(context, 'Çıkış yapıldı.');
+    setState(() {});
   }
 
   Future<void> _loadSampleUser() async {
@@ -157,19 +166,92 @@ class _SettingsViewState extends State<SettingsView> {
     }
 
     if (!loaded) {
-      _showSnackBar(
+      showAppSnackBar(
+        context,
         widget.appState.errorMessage ?? SettingsStrings.demoErrorFallback,
       );
       return;
     }
 
-    _showSnackBar(SettingsStrings.demoSuccess);
+    showAppSnackBar(context, SettingsStrings.demoSuccess);
   }
 
-  void _showSnackBar(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+  Future<void> _deleteAccount() async {
+    if (!widget.appState.isSignedIn) {
+      showAppSnackBar(context, SettingsStrings.accountSubtitleSignedOut);
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: const Text(SettingsStrings.deleteAccountDialogTitle),
+          content: const Text(SettingsStrings.deleteAccountDialogBody),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text(CommonStrings.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text(SettingsStrings.deleteAccountDialogConfirm),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true) {
+      return;
+    }
+
+    final deleted = await widget.appState.deleteAccount();
+    if (!mounted) {
+      return;
+    }
+
+    if (!deleted) {
+      showAppSnackBar(
+        context,
+        widget.appState.errorMessage ??
+            SettingsStrings.deleteAccountErrorFallback,
+      );
+      return;
+    }
+
+    final warning = widget.appState.errorMessage;
+    if (warning != null && warning.isNotEmpty) {
+      showAppSnackBar(
+        context,
+        '${SettingsStrings.deleteAccountSuccess} $warning',
+      );
+      widget.appState.clearError(notify: false);
+    } else {
+      showAppSnackBar(context, SettingsStrings.deleteAccountSuccess);
+    }
+    setState(() {});
+  }
+
+  Future<void> _openPrivacyPolicy() async {
+    final uri = Uri.tryParse(AppLinks.privacyPolicyUrl);
+    if (uri == null) {
+      showAppSnackBar(context, SettingsStrings.privacyPolicyOpenError);
+      return;
+    }
+
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!mounted || opened) {
+        return;
+      }
+      showAppSnackBar(context, SettingsStrings.privacyPolicyOpenError);
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      showAppSnackBar(context, SettingsStrings.privacyPolicyOpenError);
+    }
   }
 
   @override
@@ -363,6 +445,39 @@ class _SettingsViewState extends State<SettingsView> {
                         ),
                       ],
                     ),
+                  ),
+                  if (isSignedIn) ...[
+                    const SizedBox(height: 10),
+                    _ActionTile(
+                      icon: Icons.delete_forever_rounded,
+                      title: SettingsStrings.deleteAccountTitle,
+                      subtitle: SettingsStrings.deleteAccountSubtitle,
+                      actionLabel: SettingsStrings.deleteAccountAction,
+                      onPressed: _deleteAccount,
+                      isDestructive: true,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            PremiumCard(
+              style: PremiumCardStyle.elevated,
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _SettingsSectionHeader(
+                    title: SettingsStrings.legalTitle,
+                    subtitle: SettingsStrings.privacyPolicySubtitle,
+                  ),
+                  const SizedBox(height: 12),
+                  _ActionTile(
+                    icon: Icons.privacy_tip_outlined,
+                    title: SettingsStrings.privacyPolicyTitle,
+                    subtitle: AppLinks.privacyPolicyUrl,
+                    actionLabel: SettingsStrings.privacyPolicyAction,
+                    onPressed: _openPrivacyPolicy,
                   ),
                 ],
               ),

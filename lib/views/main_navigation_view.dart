@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../config/app_strings.dart';
 import '../services/app_state_service.dart';
 import '../theme/app_theme_tokens.dart';
+import '../widgets/ad_banner_widget.dart';
 import 'home_view.dart';
 import 'notes_view.dart';
 import 'profile_view.dart';
@@ -106,6 +107,7 @@ class _MainNavigationViewState extends State<MainNavigationView> {
 
   @override
   Widget build(BuildContext context) {
+    final navigationBar = _buildNavigationBar(context);
     return Scaffold(
       extendBody: true,
       body: IndexedStack(
@@ -136,7 +138,10 @@ class _MainNavigationViewState extends State<MainNavigationView> {
           ),
         ],
       ),
-      bottomNavigationBar: _buildNavigationBar(context),
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [const AdBannerWidget(), navigationBar],
+      ),
     );
   }
 }

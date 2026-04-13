@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
+import 'config/admob_config.dart';
 import 'config/app_metadata.dart';
 import 'config/app_strings.dart';
 import 'firebase_options.dart';
@@ -15,6 +17,7 @@ import 'widgets/app_logo.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final firebaseReady = await _initializeFirebaseSafely();
+  await _initializeMobileAdsSafely();
   runApp(SafakSayarApp(firebaseEnabled: firebaseReady));
 }
 
@@ -30,6 +33,21 @@ Future<bool> _initializeFirebaseSafely() async {
       return true;
     }());
     return false;
+  }
+}
+
+Future<void> _initializeMobileAdsSafely() async {
+  if (!AdMobConfig.shouldLoadAdsOnAndroid) {
+    return;
+  }
+
+  try {
+    await MobileAds.instance.initialize();
+  } catch (error, stackTrace) {
+    assert(() {
+      debugPrint('Mobile ads initialization failed: $error\n$stackTrace');
+      return true;
+    }());
   }
 }
 

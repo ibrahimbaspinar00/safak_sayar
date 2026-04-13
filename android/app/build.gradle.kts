@@ -13,20 +13,41 @@ val keystorePropertiesFile = rootProject.file("key.properties")
 if (keystorePropertiesFile.exists()) {
     keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
 }
+// key.properties example:
+// storeFile=../keystore/upload-keystore.jks
+// storePassword=your-store-password
+// keyAlias=upload
+// keyPassword=your-key-password
 
 fun signingValue(propertyKey: String, envKey: String): String? {
     return keystoreProperties.getProperty(propertyKey) ?: System.getenv(envKey)
 }
 
-val releaseStoreFile = signingValue("storeFile", "SAFAK_STORE_FILE")
+val releaseStoreFilePath = signingValue("storeFile", "SAFAK_STORE_FILE")
 val releaseStorePassword = signingValue("storePassword", "SAFAK_STORE_PASSWORD")
 val releaseKeyAlias = signingValue("keyAlias", "SAFAK_KEY_ALIAS")
 val releaseKeyPassword = signingValue("keyPassword", "SAFAK_KEY_PASSWORD")
-val hasReleaseSigning =
-    !releaseStoreFile.isNullOrBlank() &&
-        !releaseStorePassword.isNullOrBlank() &&
-        !releaseKeyAlias.isNullOrBlank() &&
-        !releaseKeyPassword.isNullOrBlank()
+val releaseStoreFile = releaseStoreFilePath
+    ?.takeIf { it.isNotBlank() }
+    ?.let(::file)
+
+val releaseSigningIssues = buildList {
+    if (releaseStoreFilePath.isNullOrBlank()) {
+        add("storeFile (android/key.properties) or SAFAK_STORE_FILE")
+    } else if (releaseStoreFile == null || !releaseStoreFile.exists()) {
+        add("storeFile path not found: $releaseStoreFilePath")
+    }
+    if (releaseStorePassword.isNullOrBlank()) {
+        add("storePassword or SAFAK_STORE_PASSWORD")
+    }
+    if (releaseKeyAlias.isNullOrBlank()) {
+        add("keyAlias or SAFAK_KEY_ALIAS")
+    }
+    if (releaseKeyPassword.isNullOrBlank()) {
+        add("keyPassword or SAFAK_KEY_PASSWORD")
+    }
+}
+val hasReleaseSigning = releaseSigningIssues.isEmpty()
 
 val isReleaseTaskRequested = gradle.startParameter.taskNames.any { taskName ->
     taskName.contains("release", ignoreCase = true)
@@ -57,7 +78,7 @@ android {
     signingConfigs {
         create("release") {
             if (hasReleaseSigning) {
-                storeFile = file(requireNotNull(releaseStoreFile))
+                storeFile = releaseStoreFile
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
@@ -77,7 +98,8 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             } else if (isReleaseTaskRequested) {
                 throw GradleException(
-                    "Release signing is not configured. Add android/key.properties or SAFAK_* signing environment variables before building a release."
+                    "Release signing is not configured. Missing/invalid: ${releaseSigningIssues.joinToString(", ")}. " +
+                        "Provide values via android/key.properties or SAFAK_* environment variables."
                 )
             }
         }
@@ -87,6 +109,8 @@ android {
 dependencies {
     implementation(platform("com.google.firebase:firebase-bom:34.11.0"))
     implementation("com.google.firebase:firebase-analytics")
+    // Required by Flutter deferred-component classes while avoiding core/common duplicates.
+    implementation("com.google.android.play:feature-delivery:2.1.0")
 }
 
 flutter {

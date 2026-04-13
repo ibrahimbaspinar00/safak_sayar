@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../config/app_strings.dart';
 import '../services/app_state_service.dart';
 import '../theme/app_theme_tokens.dart';
+import '../utils/snackbar_helper.dart';
 import '../widgets/app_logo.dart';
 import '../widgets/premium_card.dart';
 
@@ -89,11 +90,14 @@ class _AuthViewState extends State<AuthView>
     });
 
     if (!success) {
-      _showSnackBar(widget.appState.errorMessage ?? 'İşlem tamamlanamadı.');
+      showAppSnackBar(
+        context,
+        widget.appState.errorMessage ?? 'İşlem tamamlanamadı.',
+      );
       return;
     }
 
-    _showSnackBar(AuthStrings.success);
+    showAppSnackBar(context, AuthStrings.success);
     Navigator.of(context).pop();
   }
 
@@ -121,7 +125,7 @@ class _AuthViewState extends State<AuthView>
     final password = _registerPasswordController.text;
     final repeat = _registerPasswordRepeatController.text;
     if (password != repeat) {
-      _showSnackBar(AuthStrings.passwordMismatch);
+      showAppSnackBar(context, AuthStrings.passwordMismatch);
       return;
     }
 
@@ -141,16 +145,16 @@ class _AuthViewState extends State<AuthView>
     );
   }
 
-  void _showSnackBar(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final textTheme = Theme.of(context).textTheme;
+    final mediaQuery = MediaQuery.of(context);
+    final textScale = mediaQuery.textScaler.scale(1).clamp(1.0, 1.35);
+    final tabViewHeight = (mediaQuery.size.height * 0.40 * textScale).clamp(
+      300.0,
+      460.0,
+    );
 
     return Scaffold(
       appBar: AppBar(title: const Text(AuthStrings.pageTitle)),
@@ -178,7 +182,7 @@ class _AuthViewState extends State<AuthView>
                     ),
                     const SizedBox(height: 12),
                     SizedBox(
-                      height: 290,
+                      height: tabViewHeight.toDouble(),
                       child: TabBarView(
                         controller: _tabController,
                         children: [_buildSignInForm(), _buildSignUpForm()],
@@ -220,50 +224,66 @@ class _AuthViewState extends State<AuthView>
   Widget _buildSignInForm() {
     return Form(
       key: _signInFormKey,
-      child: Column(
-        children: [
-          TextFormField(
-            controller: _emailController,
-            keyboardType: TextInputType.emailAddress,
-            validator: _emailValidator,
-            decoration: const InputDecoration(
-              labelText: AuthStrings.emailLabel,
-              prefixIcon: Icon(Icons.email_outlined),
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextFormField(
-            controller: _passwordController,
-            obscureText: _signInObscure,
-            validator: _passwordValidator,
-            decoration: InputDecoration(
-              labelText: AuthStrings.passwordLabel,
-              prefixIcon: const Icon(Icons.lock_outline_rounded),
-              suffixIcon: IconButton(
-                onPressed: () =>
-                    setState(() => _signInObscure = !_signInObscure),
-                icon: Icon(
-                  _signInObscure
-                      ? Icons.visibility_off_outlined
-                      : Icons.visibility_outlined,
-                ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          return SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Column(
+                    children: [
+                      TextFormField(
+                        controller: _emailController,
+                        keyboardType: TextInputType.emailAddress,
+                        validator: _emailValidator,
+                        decoration: const InputDecoration(
+                          labelText: AuthStrings.emailLabel,
+                          prefixIcon: Icon(Icons.email_outlined),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextFormField(
+                        controller: _passwordController,
+                        obscureText: _signInObscure,
+                        validator: _passwordValidator,
+                        decoration: InputDecoration(
+                          labelText: AuthStrings.passwordLabel,
+                          prefixIcon: const Icon(Icons.lock_outline_rounded),
+                          suffixIcon: IconButton(
+                            onPressed: () => setState(
+                              () => _signInObscure = !_signInObscure,
+                            ),
+                            icon: Icon(
+                              _signInObscure
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      const Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(AuthStrings.forgotHint),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: _isLoading ? null : _signInWithEmail,
+                      child: const Text(AuthStrings.signInButton),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
-          const SizedBox(height: 8),
-          const Align(
-            alignment: Alignment.centerLeft,
-            child: Text(AuthStrings.forgotHint),
-          ),
-          const Spacer(),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              onPressed: _isLoading ? null : _signInWithEmail,
-              child: const Text(AuthStrings.signInButton),
-            ),
-          ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -271,65 +291,82 @@ class _AuthViewState extends State<AuthView>
   Widget _buildSignUpForm() {
     return Form(
       key: _signUpFormKey,
-      child: Column(
-        children: [
-          TextFormField(
-            controller: _registerEmailController,
-            keyboardType: TextInputType.emailAddress,
-            validator: _emailValidator,
-            decoration: const InputDecoration(
-              labelText: AuthStrings.emailLabel,
-              prefixIcon: Icon(Icons.email_outlined),
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextFormField(
-            controller: _registerPasswordController,
-            obscureText: _signUpObscure,
-            validator: _passwordValidator,
-            decoration: InputDecoration(
-              labelText: AuthStrings.passwordLabel,
-              prefixIcon: const Icon(Icons.lock_outline_rounded),
-              suffixIcon: IconButton(
-                onPressed: () =>
-                    setState(() => _signUpObscure = !_signUpObscure),
-                icon: Icon(
-                  _signUpObscure
-                      ? Icons.visibility_off_outlined
-                      : Icons.visibility_outlined,
-                ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          return SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Column(
+                    children: [
+                      TextFormField(
+                        controller: _registerEmailController,
+                        keyboardType: TextInputType.emailAddress,
+                        validator: _emailValidator,
+                        decoration: const InputDecoration(
+                          labelText: AuthStrings.emailLabel,
+                          prefixIcon: Icon(Icons.email_outlined),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextFormField(
+                        controller: _registerPasswordController,
+                        obscureText: _signUpObscure,
+                        validator: _passwordValidator,
+                        decoration: InputDecoration(
+                          labelText: AuthStrings.passwordLabel,
+                          prefixIcon: const Icon(Icons.lock_outline_rounded),
+                          suffixIcon: IconButton(
+                            onPressed: () => setState(
+                              () => _signUpObscure = !_signUpObscure,
+                            ),
+                            icon: Icon(
+                              _signUpObscure
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextFormField(
+                        controller: _registerPasswordRepeatController,
+                        obscureText: _signUpRepeatObscure,
+                        validator: _passwordValidator,
+                        decoration: InputDecoration(
+                          labelText: AuthStrings.passwordRepeatLabel,
+                          prefixIcon: const Icon(Icons.lock_clock_outlined),
+                          suffixIcon: IconButton(
+                            onPressed: () => setState(
+                              () =>
+                                  _signUpRepeatObscure = !_signUpRepeatObscure,
+                            ),
+                            icon: Icon(
+                              _signUpRepeatObscure
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: _isLoading ? null : _signUpWithEmail,
+                      child: const Text(AuthStrings.signUpButton),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
-          const SizedBox(height: 10),
-          TextFormField(
-            controller: _registerPasswordRepeatController,
-            obscureText: _signUpRepeatObscure,
-            validator: _passwordValidator,
-            decoration: InputDecoration(
-              labelText: AuthStrings.passwordRepeatLabel,
-              prefixIcon: const Icon(Icons.lock_clock_outlined),
-              suffixIcon: IconButton(
-                onPressed: () => setState(
-                  () => _signUpRepeatObscure = !_signUpRepeatObscure,
-                ),
-                icon: Icon(
-                  _signUpRepeatObscure
-                      ? Icons.visibility_off_outlined
-                      : Icons.visibility_outlined,
-                ),
-              ),
-            ),
-          ),
-          const Spacer(),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              onPressed: _isLoading ? null : _signUpWithEmail,
-              child: const Text(AuthStrings.signUpButton),
-            ),
-          ),
-        ],
+          );
+        },
       ),
     );
   }

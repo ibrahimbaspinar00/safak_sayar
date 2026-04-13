@@ -5,6 +5,7 @@ import '../config/app_strings.dart';
 import '../models/note_item.dart';
 import '../services/app_state_service.dart';
 import '../theme/app_theme_tokens.dart';
+import '../utils/snackbar_helper.dart';
 import '../widgets/note_card.dart';
 import '../widgets/page_header.dart';
 import '../widgets/premium_card.dart';
@@ -30,7 +31,7 @@ class _NotesViewState extends State<NotesView> {
   Future<void> _addNote() async {
     final content = _noteController.text.trim();
     if (content.isEmpty) {
-      _showSnackBar(NotesStrings.emptyNoteError);
+      showAppSnackBar(context, NotesStrings.emptyNoteError);
       return;
     }
 
@@ -41,7 +42,8 @@ class _NotesViewState extends State<NotesView> {
     }
 
     if (!saved) {
-      _showSnackBar(
+      showAppSnackBar(
+        context,
         widget.appState.errorMessage ?? NotesStrings.saveErrorFallback,
       );
       return;
@@ -50,7 +52,7 @@ class _NotesViewState extends State<NotesView> {
     _noteController.clear();
     FocusScope.of(context).unfocus();
     if (!widget.appState.isSignedIn) {
-      _showSnackBar('Bulut yedekleme için giriş yapabilirsin.');
+      showAppSnackBar(context, 'Bulut yedekleme için giriş yapabilirsin.');
     }
   }
 
@@ -81,17 +83,12 @@ class _NotesViewState extends State<NotesView> {
         return;
       }
       if (!deleted) {
-        _showSnackBar(
+        showAppSnackBar(
+          context,
           widget.appState.errorMessage ?? NotesStrings.deleteErrorFallback,
         );
       }
     }
-  }
-
-  void _showSnackBar(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override

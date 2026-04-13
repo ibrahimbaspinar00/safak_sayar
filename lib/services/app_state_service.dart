@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../config/app_strings.dart';
 import '../config/note_limits.dart';
 import '../models/note_item.dart';
 import '../models/soldier_profile.dart';
@@ -37,6 +38,7 @@ class AppStateService extends ChangeNotifier {
   ThemeMode _themeMode = ThemeController.defaultThemeMode;
   SoldierProfile? _profile;
   List<NoteItem> _notes = <NoteItem>[];
+  Map<String, DateTime> _deletedNoteTombstones = <String, DateTime>{};
   String? _errorMessage;
   bool _isCloudSyncActive = false;
   String? _cloudUserId;
@@ -116,6 +118,7 @@ class AppStateService extends ChangeNotifier {
     _themeMode = await _loadThemeModeSafely(startupErrors);
     _profile = await _loadProfileSafely(startupErrors);
     _notes = await _loadNotesSafely(startupErrors);
+    _deletedNoteTombstones = await _loadDeletedNotesSafely(startupErrors);
     await _initializeAuthState(startupErrors);
     await _syncCloudOnStartup(startupErrors);
 
@@ -155,6 +158,7 @@ class AppStateService extends ChangeNotifier {
     }
 
     if (!_canUseCloudSync) {
+      _cloudSyncService.resetSession();
       _isCloudSyncActive = false;
       _cloudUserId = null;
       _setCloudStatus(
@@ -206,8 +210,21 @@ class AppStateService extends ChangeNotifier {
     }
   }
 
+  Future<Map<String, DateTime>> _loadDeletedNotesSafely(
+    List<String> startupErrors,
+  ) async {
+    try {
+      return await _storageService.loadDeletedNotes();
+    } catch (error, stackTrace) {
+      startupErrors.add('silinen-notlar');
+      _logError('Silinen notlar yukleme', error, stackTrace);
+      return <String, DateTime>{};
+    }
+  }
+
   Future<void> _syncCloudOnStartup(List<String> startupErrors) async {
     if (!_canUseCloudSync) {
+      _cloudSyncService.resetSession();
       _isCloudSyncActive = false;
       _cloudUserId = null;
       _setCloudStatus(
@@ -245,17 +262,19 @@ class AppStateService extends ChangeNotifier {
     }
 
     _setCloudStatus(CloudSyncStatus.connected, detail: null);
-    await _hydrateFromCloudIfNeeded(startupErrors);
-    await _pushLocalStateToCloud(startupErrors);
+    await _mergeCloudStateSafely(startupErrors);
 
     final hasCloudError = startupErrors.any(
-      (value) => value == 'bulut-profil' || value == 'bulut-not',
-    );
-    final hasCloudWriteError = startupErrors.any(
-      (value) => value == 'profil-esitleme' || value == 'not-esitleme',
+      (value) =>
+          value == 'bulut-profil' ||
+          value == 'bulut-not' ||
+          value == 'profil-esitleme' ||
+          value == 'not-esitleme' ||
+          value == 'profil-yerel' ||
+          value == 'not-yerel',
     );
 
-    if (hasCloudError || hasCloudWriteError) {
+    if (hasCloudError) {
       _setCloudStatus(
         CloudSyncStatus.error,
         detail: 'Bulut eşitlemede kısmi sorun yaşandı. Yerel veri korunuyor.',
@@ -267,60 +286,249 @@ class AppStateService extends ChangeNotifier {
     _setCloudStatus(CloudSyncStatus.synced, detail: null);
   }
 
-  Future<void> _hydrateFromCloudIfNeeded(List<String> startupErrors) async {
+  Future<void> _mergeCloudStateSafely(List<String> startupErrors) async {
     if (!_isCloudSyncActive) {
       return;
     }
 
-    if (_profile == null) {
-      try {
-        final remoteProfile = await _cloudSyncService.loadProfile();
-        if (remoteProfile != null) {
-          _profile = remoteProfile;
-          await _storageService.saveProfile(remoteProfile);
-        }
-      } catch (error, stackTrace) {
-        startupErrors.add('bulut-profil');
-        _logError('Buluttan profil yukleme', error, stackTrace);
-      }
+    SoldierProfile? remoteProfile;
+    List<NoteItem> remoteNotes = <NoteItem>[];
+
+    try {
+      remoteProfile = await _cloudSyncService.loadProfile();
+    } catch (error, stackTrace) {
+      startupErrors.add('bulut-profil');
+      _logError('Buluttan profil yukleme', error, stackTrace);
     }
 
-    if (_notes.isEmpty) {
-      try {
-        final remoteNotes = await _cloudSyncService.loadNotes();
-        if (remoteNotes.isNotEmpty) {
-          _notes = remoteNotes;
-          await _storageService.saveNotes(remoteNotes);
-        }
-      } catch (error, stackTrace) {
-        startupErrors.add('bulut-not');
-        _logError('Buluttan not yukleme', error, stackTrace);
-      }
+    try {
+      remoteNotes = await _cloudSyncService.loadNotes();
+    } catch (error, stackTrace) {
+      startupErrors.add('bulut-not');
+      _logError('Buluttan not yukleme', error, stackTrace);
     }
+
+    await _mergeProfileState(remoteProfile, startupErrors);
+    await _mergeNotesState(remoteNotes, startupErrors);
   }
 
-  Future<void> _pushLocalStateToCloud(List<String> startupErrors) async {
-    if (!_isCloudSyncActive) {
-      return;
+  Future<void> _mergeProfileState(
+    SoldierProfile? remoteProfile,
+    List<String> startupErrors,
+  ) async {
+    final result = _resolveProfileMerge(local: _profile, remote: remoteProfile);
+    _profile = result.resolvedProfile;
+
+    if (result.saveLocal && result.resolvedProfile != null) {
+      try {
+        await _storageService.saveProfile(result.resolvedProfile!);
+      } catch (error, stackTrace) {
+        startupErrors.add('profil-yerel');
+        _logError('Profile yerel kayit', error, stackTrace);
+      }
     }
 
-    if (_profile != null) {
+    if (result.saveRemote && result.resolvedProfile != null) {
       try {
-        await _cloudSyncService.saveProfile(_profile!);
+        await _cloudSyncService.saveProfile(result.resolvedProfile!);
       } catch (error, stackTrace) {
         startupErrors.add('profil-esitleme');
         _logError('Buluta profil esitleme', error, stackTrace);
       }
     }
+  }
 
-    if (_notes.isNotEmpty) {
+  Future<void> _mergeNotesState(
+    List<NoteItem> remoteNotes,
+    List<String> startupErrors,
+  ) async {
+    final now = DateTime.now();
+    final mergedDeleted = <String, DateTime>{};
+    var deletedNotesChanged = false;
+    for (final entry in _deletedNoteTombstones.entries) {
+      if (now.difference(entry.value).inDays > 45) {
+        deletedNotesChanged = true;
+        continue;
+      }
+      mergedDeleted[entry.key] = entry.value;
+    }
+    _deletedNoteTombstones = mergedDeleted;
+
+    final localMap = <String, NoteItem>{
+      for (final note in _notes) note.id: note,
+    };
+    final localSnapshot = List<NoteItem>.from(_notes, growable: false);
+    final remoteMap = <String, NoteItem>{
+      for (final note in remoteNotes) note.id: note,
+    };
+
+    final remoteDeletes = <String>{};
+    final remoteUpserts = <String, NoteItem>{};
+    var localChanged = false;
+
+    // Deletion tombstones prevent accidental resurrection across devices.
+    for (final entry in _deletedNoteTombstones.entries) {
+      final id = entry.key;
+      final deletedAt = entry.value;
+      if (localMap.remove(id) != null) {
+        localChanged = true;
+      }
+
+      final remote = remoteMap[id];
+      if (remote == null) {
+        continue;
+      }
+
+      if (_noteUpdatedAt(remote).isAfter(deletedAt)) {
+        _deletedNoteTombstones.remove(id);
+        remoteMap[id] = remote;
+        localMap[id] = remote;
+        localChanged = true;
+        deletedNotesChanged = true;
+      } else {
+        remoteDeletes.add(id);
+        remoteMap.remove(id);
+      }
+    }
+
+    final allIds = <String>{...localMap.keys, ...remoteMap.keys};
+
+    for (final id in allIds) {
+      final local = localMap[id];
+      final remote = remoteMap[id];
+
+      if (local != null && remote == null) {
+        if (!_deletedNoteTombstones.containsKey(id)) {
+          remoteUpserts[id] = local;
+        }
+        continue;
+      }
+
+      if (local == null && remote != null) {
+        localMap[id] = remote;
+        localChanged = true;
+        continue;
+      }
+
+      if (local == null || remote == null) {
+        continue;
+      }
+
+      final localUpdatedAt = _noteUpdatedAt(local);
+      final remoteUpdatedAt = _noteUpdatedAt(remote);
+
+      if (localUpdatedAt.isAfter(remoteUpdatedAt)) {
+        remoteUpserts[id] = local;
+      } else if (remoteUpdatedAt.isAfter(localUpdatedAt)) {
+        localMap[id] = remote;
+        localChanged = true;
+      }
+    }
+
+    final mergedNotes = localMap.values.toList(growable: false)
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final normalizedNotes = mergedNotes
+        .take(maxNoteCount)
+        .toList(growable: false);
+    if (!_hasSameNoteContent(localSnapshot, normalizedNotes)) {
+      localChanged = true;
+    }
+    _notes = normalizedNotes;
+
+    if (localChanged) {
       try {
-        await _cloudSyncService.saveNotes(_notes);
+        await _storageService.saveNotes(normalizedNotes);
+      } catch (error, stackTrace) {
+        startupErrors.add('not-yerel');
+        _logError('Notlari yerel kayit', error, stackTrace);
+      }
+    }
+
+    for (final id in remoteDeletes) {
+      try {
+        await _cloudSyncService.deleteNote(id);
+      } catch (error, stackTrace) {
+        startupErrors.add('not-esitleme');
+        _logError('Bulutta not silme', error, stackTrace);
+      }
+    }
+
+    for (final note in remoteUpserts.values) {
+      if (remoteDeletes.contains(note.id)) {
+        continue;
+      }
+      try {
+        await _cloudSyncService.upsertNote(note);
       } catch (error, stackTrace) {
         startupErrors.add('not-esitleme');
         _logError('Buluta not esitleme', error, stackTrace);
       }
     }
+
+    if (deletedNotesChanged) {
+      try {
+        await _storageService.saveDeletedNotes(_deletedNoteTombstones);
+      } catch (error, stackTrace) {
+        startupErrors.add('not-yerel');
+        _logError('Silinen notlari yerel kayit', error, stackTrace);
+      }
+    }
+  }
+
+  DateTime _profileUpdatedAt(SoldierProfile profile) {
+    return profile.effectiveUpdatedAt;
+  }
+
+  DateTime _noteUpdatedAt(NoteItem note) {
+    return note.effectiveUpdatedAt;
+  }
+
+  _ProfileMergeResult _resolveProfileMerge({
+    required SoldierProfile? local,
+    required SoldierProfile? remote,
+  }) {
+    if (local == null && remote == null) {
+      return const _ProfileMergeResult();
+    }
+    if (local == null && remote != null) {
+      return _ProfileMergeResult(
+        resolvedProfile: remote,
+        saveLocal: true,
+        saveRemote: false,
+      );
+    }
+    if (local != null && remote == null) {
+      return _ProfileMergeResult(
+        resolvedProfile: local,
+        saveLocal: false,
+        saveRemote: true,
+      );
+    }
+
+    final localUpdatedAt = _profileUpdatedAt(local!);
+    final remoteUpdatedAt = _profileUpdatedAt(remote!);
+
+    if (remoteUpdatedAt.isAfter(localUpdatedAt)) {
+      return _ProfileMergeResult(
+        resolvedProfile: remote,
+        saveLocal: true,
+        saveRemote: false,
+      );
+    }
+
+    if (localUpdatedAt.isAfter(remoteUpdatedAt)) {
+      return _ProfileMergeResult(
+        resolvedProfile: local,
+        saveLocal: false,
+        saveRemote: true,
+      );
+    }
+
+    return _ProfileMergeResult(
+      resolvedProfile: local,
+      saveLocal: false,
+      saveRemote: false,
+    );
   }
 
   Future<void> _syncProfileToCloudBestEffort(SoldierProfile profile) {
@@ -358,6 +566,7 @@ class AppStateService extends ChangeNotifier {
     CloudSyncStatus successStatus = CloudSyncStatus.synced,
   }) async {
     if (!_canUseCloudSync) {
+      _cloudSyncService.resetSession();
       _isCloudSyncActive = false;
       _cloudUserId = null;
       _setCloudStatus(
@@ -473,9 +682,11 @@ class AppStateService extends ChangeNotifier {
   Future<bool> signOutUser() async {
     try {
       await _authService.signOut();
+      _cloudSyncService.resetSession();
       _authUser = null;
       _isCloudSyncActive = false;
       _cloudUserId = null;
+      _lastCloudSyncAt = null;
       _cloudSyncStatus = CloudSyncStatus.localOnly;
       _cloudSyncStatusDetail =
           'Çıkış yapıldı. Bulut eşitleme için tekrar giriş yap.';
@@ -487,6 +698,60 @@ class AppStateService extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+  }
+
+  Future<bool> deleteAccount() async {
+    if (!isSignedIn) {
+      _errorMessage = 'Silinecek bir hesap bulunamadı.';
+      notifyListeners();
+      return false;
+    }
+
+    var cloudCleanupFailed = false;
+    if (_canUseCloudSync) {
+      try {
+        await _cloudSyncService.initialize();
+        if (_cloudSyncService.isAvailable) {
+          await _cloudSyncService.clearAllData();
+        }
+      } catch (error, stackTrace) {
+        cloudCleanupFailed = true;
+        _logError('Hesap silme oncesi bulut temizleme', error, stackTrace);
+      }
+    }
+
+    try {
+      await _authService.deleteCurrentUser();
+    } catch (error, stackTrace) {
+      final mapped = mapAuthException(error);
+      _setError(_authErrorMessage(mapped), error, stackTrace);
+      notifyListeners();
+      return false;
+    }
+
+    try {
+      await _storageService.clearAllData();
+    } catch (error, stackTrace) {
+      _logError('Hesap silme sonrasi yerel temizleme', error, stackTrace);
+    }
+
+    _cloudSyncService.resetSession();
+    _authUser = null;
+    _isCloudSyncActive = false;
+    _cloudUserId = null;
+    _lastCloudSyncAt = null;
+    _profile = null;
+    _notes = <NoteItem>[];
+    _deletedNoteTombstones = <String, DateTime>{};
+    _setCloudStatus(
+      CloudSyncStatus.localOnly,
+      detail: 'Hesap silindi. Yerel modda devam ediliyor.',
+    );
+    _errorMessage = cloudCleanupFailed
+        ? 'Hesap silindi ancak bulut verileri tamamen temizlenememiş olabilir.'
+        : null;
+    notifyListeners();
+    return true;
   }
 
   String _authErrorMessage(AuthFlowException error) {
@@ -509,6 +774,8 @@ class AppStateService extends ChangeNotifier {
         return 'Çok fazla deneme yapıldı. Lütfen biraz sonra tekrar dene.';
       case AuthErrorCode.googleCancelled:
         return 'Google ile giriş iptal edildi.';
+      case AuthErrorCode.requiresRecentLogin:
+        return AuthStrings.requiresRecentLogin;
       case AuthErrorCode.firebaseUnavailable:
         return 'Firebase bağlantısı hazır değil. Lütfen tekrar dene.';
       case AuthErrorCode.unknown:
@@ -534,8 +801,10 @@ class AppStateService extends ChangeNotifier {
     try {
       await _storageService.saveProfile(sampleProfile);
       await _storageService.saveNotes(sampleNotes);
+      await _storageService.saveDeletedNotes(<String, DateTime>{});
       _profile = sampleProfile;
       _notes = sampleNotes;
+      _deletedNoteTombstones = <String, DateTime>{};
       _errorMessage = null;
       unawaited(_syncProfileToCloudBestEffort(sampleProfile));
       for (final note in sampleNotes) {
@@ -572,6 +841,7 @@ class AppStateService extends ChangeNotifier {
       dischargeDate: dischargeDate,
       shortNote:
           'Ilk hedefim sureci planli ve motive sekilde tamamlamak. Her hafta ailemi aramayi unutmuyorum.',
+      updatedAt: now,
     );
   }
 
@@ -582,22 +852,25 @@ class AppStateService extends ChangeNotifier {
         content:
             'Bu hafta izin tarihlerini netlestirmek icin komutanla tekrar konus.',
         createdAt: now.subtract(const Duration(days: 1, hours: 4)),
+        updatedAt: now.subtract(const Duration(days: 1, hours: 4)),
       ),
       NoteItem(
         id: 'sample-note-2',
         content:
             'Aileye hafta sonu video aramasi yap. Bir sonraki sevk evraki icin hatirlatici kur.',
         createdAt: now.subtract(const Duration(days: 3, hours: 2)),
+        updatedAt: now.subtract(const Duration(days: 3, hours: 2)),
       ),
     ];
   }
 
   Future<bool> saveProfile(SoldierProfile profile) async {
+    final normalizedProfile = profile.copyWith(updatedAt: DateTime.now());
     try {
-      await _storageService.saveProfile(profile);
-      _profile = profile;
+      await _storageService.saveProfile(normalizedProfile);
+      _profile = normalizedProfile;
       _errorMessage = null;
-      unawaited(_syncProfileToCloudBestEffort(profile));
+      unawaited(_syncProfileToCloudBestEffort(normalizedProfile));
       notifyListeners();
       return true;
     } catch (error, stackTrace) {
@@ -623,15 +896,19 @@ class AppStateService extends ChangeNotifier {
       return false;
     }
 
+    final createdAt = DateTime.now();
     final note = NoteItem(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
       content: content,
-      createdAt: DateTime.now(),
+      createdAt: createdAt,
+      updatedAt: createdAt,
     );
 
     try {
       await _storageService.addNote(note);
       _notes = <NoteItem>[note, ..._notes];
+      _deletedNoteTombstones.remove(note.id);
+      await _storageService.clearDeletedNote(note.id);
       _errorMessage = null;
       unawaited(_syncNoteUpsertToCloudBestEffort(note));
       notifyListeners();
@@ -644,9 +921,11 @@ class AppStateService extends ChangeNotifier {
   }
 
   Future<bool> deleteNote(String id) async {
+    final deletedAt = DateTime.now();
     try {
       await _storageService.deleteNote(id);
       _notes = _notes.where((note) => note.id != id).toList();
+      _deletedNoteTombstones[id] = deletedAt;
       _errorMessage = null;
       unawaited(_syncNoteDeleteToCloudBestEffort(id));
       notifyListeners();
@@ -686,6 +965,7 @@ class AppStateService extends ChangeNotifier {
       id: existing.id,
       content: content,
       createdAt: existing.createdAt,
+      updatedAt: DateTime.now(),
     );
 
     try {
@@ -693,6 +973,8 @@ class AppStateService extends ChangeNotifier {
       final nextNotes = List<NoteItem>.from(_notes);
       nextNotes[existingIndex] = updatedNote;
       _notes = nextNotes;
+      _deletedNoteTombstones.remove(updatedNote.id);
+      await _storageService.clearDeletedNote(updatedNote.id);
       _errorMessage = null;
       unawaited(_syncNoteUpsertToCloudBestEffort(updatedNote));
       notifyListeners();
@@ -723,6 +1005,7 @@ class AppStateService extends ChangeNotifier {
       await _storageService.clearAllData();
       _profile = null;
       _notes = <NoteItem>[];
+      _deletedNoteTombstones = <String, DateTime>{};
       _themeMode = ThemeController.defaultThemeMode;
       _errorMessage = null;
       unawaited(_clearCloudDataBestEffort());
@@ -752,4 +1035,39 @@ class AppStateService extends ChangeNotifier {
     _authStateSubscription?.cancel();
     super.dispose();
   }
+
+  bool _hasSameNoteContent(List<NoteItem> first, List<NoteItem> second) {
+    if (first.length != second.length) {
+      return false;
+    }
+    for (var i = 0; i < first.length; i++) {
+      final left = first[i];
+      final right = second[i];
+      if (left.id != right.id) {
+        return false;
+      }
+      if (left.content != right.content) {
+        return false;
+      }
+      if (!left.createdAt.isAtSameMomentAs(right.createdAt)) {
+        return false;
+      }
+      if (!left.effectiveUpdatedAt.isAtSameMomentAs(right.effectiveUpdatedAt)) {
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
+class _ProfileMergeResult {
+  const _ProfileMergeResult({
+    this.resolvedProfile,
+    this.saveLocal = false,
+    this.saveRemote = false,
+  });
+
+  final SoldierProfile? resolvedProfile;
+  final bool saveLocal;
+  final bool saveRemote;
 }
